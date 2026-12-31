@@ -209,8 +209,8 @@ public final class MainActivity extends Activity {
                 Build.VERSION.SDK_INT<30&&!ShareService.active()?"请授权共享整个屏幕，再进入游戏":
                 keys.contains(REALM)?"秘境挑战单独组队，和生存挑战、决斗场分开运行。会消耗挑战券":
                 keys.contains(TRIAL)?"生存挑战和决斗场需分开运行。扫荡后请核对结果":
-                keys.size()==1&&keys.contains(DUEL)?"可从主城或游戏高级设置页开始。仍可能匹配真人":
-                keys.contains(DUEL)?"从主城开始，决斗场最后执行。仍可能匹配真人":
+                keys.size()==1&&keys.contains(DUEL)?"进入练习场后，点悬浮窗的「练习设置」→「持续练习」":
+                keys.contains(DUEL)?"多选时跳过决斗场。练习请只勾选决斗场":
                 keys.size()>1?"在任务页面点「开始」时，优先执行当前任务":
                 "进入游戏后，点悬浮窗中的「开始」执行任务";
         hint.setText(spending.isEmpty()?prompt:spending+"，仅本次生效\n"+prompt);

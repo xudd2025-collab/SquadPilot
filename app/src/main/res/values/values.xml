@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">火影任务助手</string>
-    <string name="description">仅在火影忍者手游前台显示任务悬浮窗。点「开始」后在本机识别画面，根据勾选项完成小队突袭、丰饶之间或决斗场。决斗场会关闭「决斗场只匹配玩家」，按当前阵容开一局忍术对战，并控制摇杆和战斗按键。金币选项默认关闭。可在悬浮窗中停止任务，或在此关闭服务。</string>
+    <string name="description">仅在火影忍者手游前台显示任务悬浮窗。点「开始」后在本机识别画面，根据勾选项执行日常任务。决斗场仅支持手动进入练习场后启动持续练习，不发起匹配。金币选项默认关闭。可在悬浮窗中停止任务，或在此关闭服务。</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#F6F4EF</item>

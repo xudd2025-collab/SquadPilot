@@ -104,14 +104,20 @@ public final class PilotService extends AccessibilityService implements SharedPr
         if(sharing&&!ShareService.active()){finish("共享已结束，任务停止");return false;}
         if(!enabled(this,SHOW)||!gameActive()||enabled(this,TASK)!=(flow!=null)
                 ||enabled(this,REALM)!=(realm!=null)||enabled(this,TRIAL)!=(trial!=null)||enabled(this,WEALTH)!=(wealth!=null)||(flow!=null&&flow.gold!=enabled(this,GOLD))
-                ||(wealth!=null&&wealth.gold!=enabled(this,WEALTH_GOLD))||enabled(this,DUEL)!=(duel!=null)){
+                ||(wealth!=null&&wealth.gold!=enabled(this,WEALTH_GOLD))||(duel!=null&&!enabled(this,DUEL))){
             cancel();syncPanel();return false;
         }
         return true;
     }
     private void start(boolean practice){
         if(running||!hasSelectedTask(this)||!gameActive()){syncPanel();return;}
-        if(practice&&(!enabled(this,DUEL)||selected(this).size()!=1))return;
+        var pending=selected(this);
+        if(practice){
+            if(!pending.contains(DUEL)||pending.size()!=1)return;
+        }else{
+            pending.remove(DUEL);
+            if(pending.isEmpty()){panel.setStatus(DUEL_NOTE,false);return;}
+        }
         if(Build.VERSION.SDK_INT<30&&!ShareService.active()){
             panel.setStatus("请先在助手中开启屏幕共享",false);return;
         }
@@ -121,11 +127,11 @@ public final class PilotService extends AccessibilityService implements SharedPr
         realm=enabled(this,REALM)?new RealmFlow():null;
         trial=enabled(this,TRIAL)?new TrialFlow():null;
         wealth=enabled(this,WEALTH)?new WealthFlow(enabled(this,WEALTH_GOLD)):null;
-        duel=enabled(this,DUEL)?new DuelFlow(practice,DuelPolicy.load(prefs(this).getString("duel_policy_v1",null))):null;
+        duel=practice?new DuelFlow(true,DuelPolicy.load(prefs(this).getString("duel_policy_v1",null))):null;
         duelTracker=duel==null?null:new DuelHud.Tracker();
         missedHud=0;fullDuelUntil=0;lastDecision=0;captureInterval=345;
         practiceLog=practice?new StringBuilder():null;
-        tasks=selected(this);queued=tasks.size()>1;
+        tasks=pending;queued=tasks.size()>1;
         combatStrip=false;previousExit=null;skill=0;exitChecks=0;
         int id=++generation;
         panel.clearMark();

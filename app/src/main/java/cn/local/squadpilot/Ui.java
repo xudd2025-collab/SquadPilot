@@ -22,7 +22,7 @@ final class Ui {
     static final String GAME="com.tencent.KiHan", SHOW="overlay", TASK="task", MARK="mark", GOLD="gold";
     static final String WEALTH="wealth", WEALTH_GOLD="wealth_gold";
     static final String REALM="realm", TRIAL="trial", DUEL="duel";
-    static final String DUEL_NOTE="AI 对战 1 局，先关闭只匹配玩家";
+    static final String DUEL_NOTE="普通对战还在优化中，暂时不能匹配";
     static final String COST="每次 100 金币，最多 2 次，共 200 金币";
     static final String ATTACK_COST="只用 1 次，金额以战斗提示为准，不点一键完成";
     // Authorization to spend cannot survive a process restart.
@@ -48,7 +48,7 @@ final class Ui {
         if(keys.isEmpty())return "请先勾选任务";
         if(keys.size()==1)return taskSummary(keys.get(0));
         java.util.List<String> names=new java.util.ArrayList<>();
-        for(String key:keys)names.add(taskName(key));
+        for(String key:keys)if(!DUEL.equals(key))names.add(taskName(key));
         return String.join(" → ",names);
     }
     static String spendingNote(Context c){
@@ -141,9 +141,6 @@ final class Ui {
             }
             refresh();
         }
-        private boolean isRefined(String key){
-            return REALM.equals(key)||DUEL.equals(key);
-        }
         private void addTask(Context c,int index,boolean compact,Runnable onChange,Consumer<String> onSettings){
             String key=keys[index],name=taskName(key);
             LinearLayout row=group(c,false);pad(row,compact?7:12,compact?4:11);
@@ -154,16 +151,7 @@ final class Ui {
             add(task,selected,compact?28:32,compact?28:32,0);
             gap(task,compact?3:8);
             LinearLayout text=group(c,true);
-            LinearLayout heading=group(c,false);
-            add(heading,label(c,name,compact?14:17,INK,true),W,W,0);
-            if(isRefined(key)){
-                gap(heading,6);
-                TextView badge=label(c,"已完善",compact?9:11,0xff286c59,true);
-                badge.setBackground(bg(c,0xffdbece4,10));
-                pad(badge,5,2);
-                add(heading,badge,W,W,0);
-            }
-            add(text,heading,M,W,0);
+            add(text,label(c,name,compact?14:17,INK,true),M,W,0);
             if(!compact){
                 add(text,label(c,taskSummary(key),12,SUB,false),M,W,4);
             }
@@ -181,8 +169,7 @@ final class Ui {
             for(int i=0;i<keys.length;i++){
                 boolean on=enabled(getContext(),keys[i]);
                 checks[i].setChecked(on);
-                String status=isRefined(keys[i])?"，已完善":"";
-                tasks[i].setContentDescription(taskName(keys[i])+status+"，"+(on?"已勾选":"未勾选"));
+                tasks[i].setContentDescription(taskName(keys[i])+"，"+(on?"已勾选":"未勾选"));
             }
         }
     }
@@ -216,7 +203,7 @@ final class Ui {
             divider(this,compact?12:46);
             if(DUEL.equals(key)){
                 goldRow=null;gold=null;goldLabel=null;goldNote=null;warning=null;
-                TextView note=label(c,"从主城或游戏高级设置页启动。确认关闭「决斗场只匹配玩家」后开 1 局单人模式，仍可能遇到真人，结束后保持关闭。\n\n本机 AI 按角色学习出手距离和连招时机。缺替身时优先用普通技能攒点，禁用自动奥义。通灵用于防对手替身或技能空档，每局最多 3 次，练习不限。\n\n只勾选决斗场，进入练习场后，在悬浮窗的决斗场设置点「持续练习」。不限时，点停止结束，不匹配。手机仅保留最近 8 次练习的动作和战况数据，不录屏。",compact?11:13,SUB,false);
+                TextView note=label(c,"只勾选「决斗场」，手动进入练习场，再在悬浮窗的「练习设置」中点「持续练习」。练习不限时，点「停止」结束。多选任务时会跳过决斗场。\n\n助手按角色学习出手距离和连招时机，不自动释放奥义。手机仅保留最近 8 次练习的动作和战况数据，不录屏。",compact?11:13,SUB,false);
                 pad(note,14,10);note.setLineSpacing(dp(c,2),1);add(this,note,M,W,0);
                 refresh();return;
             }

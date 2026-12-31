@@ -62,6 +62,7 @@ final class FloatingPanel {
         run=label(c,"开始",14,WHITE,true);run.setGravity(Gravity.CENTER);
         run.setOnClickListener(v->{
             if(settingsKey!=null)settingsPage(null);
+            else if(!busy&&enabled(c,DUEL)&&selected(c).size()==1)settingsPage(DUEL);
             else if(!busy&&hasSelectedTask(c))onRun.run();
         });
         practice=label(c,"持续练习",13,INK,true);practice.setGravity(Gravity.CENTER);
@@ -178,7 +179,7 @@ final class FloatingPanel {
             String spending=spendingNote(c);
             java.util.List<String> keys=selected(c);
             practice.setVisibility(DUEL.equals(settingsKey)&&keys.size()==1&&keys.contains(DUEL)?View.VISIBLE:View.GONE);
-            run.setText(settingsOpen?"完成":spending.isEmpty()?"开始":"开始 · 含金币操作");
+            run.setText(settingsOpen?"完成":keys.size()==1&&keys.contains(DUEL)?"练习设置":spending.isEmpty()?"开始":"开始 · 含金币操作");
             run.setEnabled(settingsOpen||!keys.isEmpty());
             button(run,run.isEnabled()?RED:0xffaaa8a3,10);
             run.setClickable(run.isEnabled());
