@@ -2,7 +2,7 @@
 
 这是在安卓手机上本机运行的测试版。主页和游戏悬浮窗共用「小队突袭」「丰饶之间」「秘境挑战」「生存挑战」「决斗场」五项任务，可以单选或多选。决斗场和两项金币功能默认关闭。
 
-[下载 v1.6.14 APK](https://github.com/xudd2025-collab/SquadPilot/releases/download/v1.6.14/SquadPilot-1.6.14.apk) · [查看发行版与源码归档](https://github.com/xudd2025-collab/SquadPilot/releases)
+[下载正式版 0.0.0.1 APK](https://github.com/xudd2025-collab/SquadPilot/releases/download/v0.0.0.1/SquadPilot-0.0.0.1.apk) · [查看发行版与源码归档](https://github.com/xudd2025-collab/SquadPilot/releases)
 
 ## 界面截图
 
