@@ -11,8 +11,8 @@ android {
         applicationId 'cn.local.squadpilot'
         minSdk 26
         targetSdk 35
-        versionCode 28
-        versionName '0.0.0.1'
+        versionCode 29
+        versionName '0.0.0.2'
     }
     buildTypes {
         pilot {
@@ -30,5 +30,6 @@ android {
 }
 
 dependencies {
+    implementation 'androidx.core:core:1.9.0'
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
 }

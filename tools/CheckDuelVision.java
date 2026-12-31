@@ -161,19 +161,24 @@ public final class CheckDuelVision {
                     "red damage should preempt an attack at "+i);
             if(i==46||i==55)require(step.command==null||step.command.action==RETREAT,
                     "no counter into an ongoing attack at "+i);
-            if(i==63||i==154){
+            if(i==63){
+                require(hud.pose==DuelPose.State.HIGH&&step.command!=null&&step.command.action==TURN
+                        &&step.command.end.x>step.command.at.x,"face airborne opponent without wasting skill");
+            }
+            if(i==154){
                 require(step.command!=null&&step.command.action==SKILL&&hud.ordinary(step.command.at),
                         "ranged opener / empty substitution reserve "+i);
-                if(i==63)require(Math.abs(hud.self.x-hud.enemy.x)>365*hud.scale,"cast early");
-                else require(hud.rightCharges==0&&hud.substitute==null,"rebuild reserve");
+                require(hud.rightCharges==0&&hud.substitute==null,"rebuild reserve");
             }
             if(i<23||i>=202)require(step.command==null,"unsafe "+i);
             require(step.action!=DuelFlow.Action.START,"requeued");
             if(step.command!=null){
                 flow.executed(13000L+i*910+step.command.duration,step.command);
                 var a=step.command.action;
+                if(a==SUBSTITUTE&&step.command.follow!=null&&step.command.follow.validTarget(hud))
+                    flow.executed(13000L+i*910+DuelCombat.LANDING_MS+step.command.follow.duration,step.command.follow);
                 actions.merge(a,1,Integer::sum);
-                checkSupport(hud,step.command,i);
+                checkSupport(hud,step.command,i,false);
                 if(a==PUNCH||a==SKILL){
                     require(hud.self!=null&&hud.enemy!=null&&!hud.down,"no opponent "+i);
                     checkRange(hud,a,i);
@@ -188,9 +193,9 @@ public final class CheckDuelVision {
         // close-range punch and its continuation are checked in practiceReplay.
         for(var a:new DuelCombat.Action[]{SKILL,RETREAT,MOVE,SUBSTITUTE})require(actions.containsKey(a),"missing "+a);
     }
-    private static void checkSupport(DuelHud d,DuelCombat.Command c,int i){
+    private static void checkSupport(DuelHud d,DuelCombat.Command c,int i,boolean defending){
         if(c.action!=SUMMON&&c.action!=SCROLL)return;
-        require(d!=null&&d.self!=null&&d.enemy!=null&&!d.down&&c.validTarget(d),"invalid support "+i);
+        require(d!=null&&(defending||d.self!=null&&d.enemy!=null&&!d.down)&&c.validTarget(d),"invalid support "+i);
         require(near(c.at,1178,c.action==SUMMON?149:249,1440,663),"off-center support "+i+" "+c.at);
     }
     private static void cues()throws IOException{
@@ -221,6 +226,30 @@ public final class CheckDuelVision {
             if(action.at!=null)ai.completed(t+action.duration,action);
         }
     }
+    private static void attackReplay(int clip,int start,int end)throws IOException{
+        var tracker=new DuelHud.Tracker();
+        var ai=new DuelCombat(true);
+        for(int i=start-12;i<=end;i++){
+            var h=tracker.inspectFrame(pixels(read(String.format("attack%d_%03d",clip,i)),1280,590),1280,590,true);
+            long t=10000+167L*i;
+            var c=ai.decide(t,h,1280);
+            if(clip==3&&i>=109&&i<=115){
+                require(h!=null&&h.self!=null&&h.enemy==null&&c.action==APPROACH&&c.keepMoving()
+                        &&c.end.x>c.at.x&&c.follow==null,"follow the last ring, no blind attack "+i);
+            }
+            if(clip==3&&i==116)require(c.action!=APPROACH,"stop after position expires");
+            if(clip==2&&(i==161||i==162))
+                require(h!=null&&h.cues.effect==DuelHud.Effect.NONE,"dark bench is not a falling object");
+            if(clip==1&&(i==117||i==184)||clip==3&&(i==61||i==123)){
+                String expected=clip==3?"smoke":i==117?"shadow":"overhead";
+                require(c.action==RETREAT&&c.keepMoving()&&ai.trace().contains("warning="+expected),
+                        "early "+expected+" at "+clip+"/"+i);
+                if(i==61)require(h.enemy==null&&!h.cues.damage,"smoke before the red marker returns");
+                if(i==184)require(h.stick==null,"last verified joystick during overhead attack");
+            }
+            if(c.at!=null)ai.completed(t+c.duration,c);
+        }
+    }
     private void recent()throws IOException{
         for(int[] dims:SIZES){
             int w=dims[0],h=dims[1];
@@ -238,7 +267,7 @@ public final class CheckDuelVision {
             var hud=tracker.inspectFrame(p,w,h);
             long now=10000+i*480L;
             var c=ai.decide(now,hud,w);
-            checkSupport(hud,c,i);
+            checkSupport(hud,c,i,ai.protecting(now));
             if(hud!=null){
                 seen++;
                 if(hud.self!=null&&hud.enemy!=null)pairs++;
@@ -287,8 +316,8 @@ public final class CheckDuelVision {
             long t=10000+i*250;
             var action=ai.decide(t,d,w);
             require(d!=null&&d.combo!=0,"counter "+i);
-            if(i==60)require(action.action==PUNCH,"launch starter "+i+" "+d);
-            if(i>60)require(action.action==HOLD,"lost string in effects "+i+" "+d);
+            if(i==60)require(action.action==SKILL&&action.validTarget(d),"use lit skill "+i+" "+d);
+            if(i>60)require(action.action==WAIT,"avoid blind punches during skill effects "+i+" "+d);
             if(action.at!=null)ai.completed(t+action.duration,action);
         }
         require(ai.policy.updates()==1,"count the opener once");
@@ -297,10 +326,58 @@ public final class CheckDuelVision {
         require(Long.bitCount(right.rightFace^left.leftFace)<=8,"portrait alignment");
         System.out.println("132 overlap frames, "+paired+" pairs, "+falseDown+" false downs");
     }
+    // Private practice clips sampled at 8 fps. Skip frames before the HUD
+    // reader as well as the AI, including time spent finishing a gesture.
+    private static void summonReplay(File root,int clip,int phase)throws IOException{
+        var tracker=new DuelHud.Tracker();
+        var ai=new DuelCombat(true);
+        long until=0;
+        boolean pursued=false,punched=false;
+        String label="clip "+clip+" phase "+phase;
+        for(int i=phase;i<=(clip==1?166:122);i+=3){
+            long now=20000+i*125L;
+            if(now<until)continue;
+            var image=ImageIO.read(new File(root,String.format("clip%d/%03d.png",clip,i)));
+            var h=tracker.inspectFrame(image.getRGB(0,0,1280,590,null,0,1280),1280,590,true);
+            var c=ai.decide(now,h,1280);
+            if(clip==1&&i>=151){
+                if(i==154){
+                    require(h.self==null&&h.cues.partialRing!=null&&h.enemy!=null,
+                            label+" expected obscured blue ring");
+                    require(c.action==AIR_CHASE&&c.follow==null&&c.duration>0&&c.duration<=125,
+                            label+" partial blue ring must only guide a short step");
+                }
+                require(c.action!=RETREAT,label+" dodge during summon "+i);
+                if(i<=155&&c.action==AIR_CHASE&&c.end.x<c.at.x&&c.end.y>c.at.y)pursued=true;
+                if(c.action==PUNCH||c.follow!=null&&c.follow.action==PUNCH)punched=true;
+            }
+            if(clip==2&&i>=107&&i<=119){
+                require((c.action==APPROACH||c.action==AIR_CHASE)&&c.end.x>c.at.x&&c.end.y<c.at.y
+                        &&c.follow==null,label+" lost right wall at "+i+" "+c.action);
+                pursued=true;
+            }
+            if(c.at==null)continue;
+            until=now+c.duration;
+            ai.completed(until,c);
+            if(c.follow!=null){
+                if(c.action==SUBSTITUTE)until=now+DuelCombat.LANDING_MS;
+                until+=c.follow.duration;
+                ai.completed(until,c.follow);
+            }
+        }
+        require(pursued,label+" missed first pursuit");
+        if(clip==1)require(punched,label+" missed punch");
+    }
     public static void main(String[] args)throws IOException{
+        if(args.length>0){
+            for(int clip=1;clip<=2;clip++)for(int phase=0;phase<3;phase++)
+                summonReplay(new File(args[0]),clip,phase);
+            System.out.println(count+" summon replay checks passed");
+        }
         var test=new CheckDuelVision();
         cues();test.settings();test.recent();test.scrollRegression();buttons();test.replay();practiceReplay();
+        attackReplay(1,111,119);attackReplay(1,178,186);attackReplay(2,157,163);
+        attackReplay(3,57,64);attackReplay(3,99,126);
         System.out.println(count+" vision and replay checks passed");
     }
 }
-

@@ -22,7 +22,7 @@ final class DuelFlow {
     }
     private Stage stage=Stage.HOME;
     private Scene prior,beforeSwipe;
-    private long since,lastHud;
+    private long since,lastHud,lastPractice;
     private long pressStart,longestPress;
     private int stalled,menuTaps,farthestSkill;
     private boolean reversing;
@@ -36,6 +36,10 @@ final class DuelFlow {
     }
     DuelPolicy policy(){return combat.policy;}
     String trace(){return combat.trace();}
+    String practiceSummary(){
+        return "练习已停止 · 普攻最长 "+longestPress/1000+"."+longestPress/100%10+
+                " 秒"+(farthestSkill>0?" · 技能最远 "+farthestSkill:"")+" · 学习 "+policy().updates()+" 次";
+    }
     boolean practice(){return stage==Stage.PRACTICE;}
     void executed(long now,DuelCombat.Command sent){
         combat.completed(now,sent);
@@ -90,6 +94,9 @@ final class DuelFlow {
     }
     private Step act(Action a,Scene s,String note,int delay){return new Step(a,note,s.x,s.y,delay,null);}
     Step next(long now,Scene s,boolean village,DuelHud hud,int width){
+        return next(now,s,village,hud,width,false);
+    }
+    Step next(long now,Scene s,boolean village,DuelHud hud,int width,boolean practiceVisible){
         if(since==0)since=now;
         long elapsed=now-since;
         if(stage==Stage.DONE)return stop("决斗场已完成 1 局");
@@ -99,10 +106,10 @@ final class DuelFlow {
         }
         if(playing()){
             if(practice()){
-                if(elapsed>=30000)return stop("练习结束 · 普攻最长 "+longestPress/1000+"."+longestPress/100%10+
-                        " 秒"+(farthestSkill>0?" · 技能最远 "+farthestSkill:"")+" · AI 评估 "+
-                        policy().decisions()+" 次 · 学习 "+policy().updates()+" 次");
-                if(hud==null&&now-(lastHud==0?since:lastHud)>3500)
+                // The reset and layout icons survive respawn. Never authorize a
+                // gesture from these icons alone, even if the previous HUD was valid.
+                if(practiceVisible||hud!=null)lastPractice=now;
+                if(hud==null&&now-(lastPractice==0?since:lastPractice)>3500)
                     return stop(lastHud==0?"未确认练习场，请关闭遮挡后重试":"练习已停 · 连续 3.5 秒未识别到战斗界面");
             }
             if(s.kind==Kind.RESULT){
@@ -118,19 +125,21 @@ final class DuelFlow {
                 if(stage==Stage.LOADING)change(Stage.FIGHT,now);
             }
             DuelCombat.Command c=combat.decide(now,hud,width);
-            if(hud==null)return practice()?waitFor("核对练习场",180):
+            if(hud==null)return practice()?waitFor(practiceVisible?"练习场 · 等待血条和按键恢复":"核对练习场",180):
                     stage==Stage.LOADING?waitFor("等待匹配和入场",510):waitFor("等待下一回合或结算",280);
             String note=switch(c.action){
                 case SEARCH -> "寻找对手";
+                case APPROACH -> c.keepMoving()?"追向对手消失位置":"技能遮挡 · 短追";
+                case AIR_CHASE -> c.follow!=null?"浮空 · 追身接普攻":"浮空 · 提前追落点";
                 case MOVE -> c.follow!=null?"贴近接普攻":c.end.x==c.at.x?"调整站位":"靠近对手";
                 case TURN -> c.end.x<c.at.x?"向左转身":"向右转身";
                 case CHASE -> c.follow==null?"击飞 · 追身":"击飞 · 追身接普攻";
                 case RETREAT -> combat.retreatNote(now);
-                case SUMMON -> combat.summonNote();
-                case SCROLL -> "AI · 秘卷";
-                case SKILL -> (combat.skillDistance()>290?"远距":combat.skillDistance()>165?"中距":"近身")
+                case SUMMON -> combat.protecting(now)?"对手替身 · 通灵防守":combat.summonNote();
+                case SCROLL -> combat.protecting(now)?"对手替身 · 秘卷防守":"近身自保 · 秘卷";
+                case SKILL -> combat.counterPending(now)?"替身落地 · 技能反击":(combat.skillDistance()>290?"远距":combat.skillDistance()>165?"中距":"近身")
                         +" · 技能 "+combat.skillDistance();
-                case PUNCH -> "近身 · 长按普攻";
+                case PUNCH -> combat.punchNote();
                 case HOLD -> "普攻 · 持续连击";
                 case SUBSTITUTE -> "受击 · 替身";
                 case WAIT -> combat.waitNote();

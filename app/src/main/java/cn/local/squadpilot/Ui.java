@@ -216,7 +216,7 @@ final class Ui {
             divider(this,compact?12:46);
             if(DUEL.equals(key)){
                 goldRow=null;gold=null;goldLabel=null;goldNote=null;warning=null;
-                TextView note=label(c,"从主城或游戏高级设置页启动。确认关闭「决斗场只匹配玩家」后开 1 局单人模式，仍可能遇到真人，结束后保持关闭。\n\n本机 AI 按角色学习出手距离和连招时机。缺替身时优先用普通技能攒点，禁用自动奥义。通灵用于防对手替身或技能空档，每局最多 3 次，练习不限。\n\n只勾选决斗场，进入练习场后，在悬浮窗的决斗场设置点「练习 30 秒」。练习不匹配。手机仅保留最近 8 次练习的动作和战况数据，不录屏。",compact?11:13,SUB,false);
+                TextView note=label(c,"从主城或游戏高级设置页启动。确认关闭「决斗场只匹配玩家」后开 1 局单人模式，仍可能遇到真人，结束后保持关闭。\n\n本机 AI 按角色学习出手距离和连招时机。缺替身时优先用普通技能攒点，禁用自动奥义。通灵用于防对手替身或技能空档，每局最多 3 次，练习不限。\n\n只勾选决斗场，进入练习场后，在悬浮窗的决斗场设置点「持续练习」。不限时，点停止结束，不匹配。手机仅保留最近 8 次练习的动作和战况数据，不录屏。",compact?11:13,SUB,false);
                 pad(note,14,10);note.setLineSpacing(dp(c,2),1);add(this,note,M,W,0);
                 refresh();return;
             }

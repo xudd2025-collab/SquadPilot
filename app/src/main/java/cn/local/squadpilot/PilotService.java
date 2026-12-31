@@ -30,9 +30,14 @@ public final class PilotService extends AccessibilityService implements SharedPr
     private StringBuilder practiceLog;
     private GestureDescription.StrokeDescription heldStroke;
     private int heldX,heldY;
+    private long skillUntil;
     private boolean steering;
     private long requestedAt;
     private int captureInterval=345;
+    private int[] duelPixels;
+    private long lastDecision;
+    private int missedHud;
+    private long fullDuelUntil;
     private java.util.List<String> tasks;
     private boolean running,visible,sharing,queued,combatStrip;
     private final Runnable holdTimeout=()->{
@@ -118,13 +123,14 @@ public final class PilotService extends AccessibilityService implements SharedPr
         wealth=enabled(this,WEALTH)?new WealthFlow(enabled(this,WEALTH_GOLD)):null;
         duel=enabled(this,DUEL)?new DuelFlow(practice,DuelPolicy.load(prefs(this).getString("duel_policy_v1",null))):null;
         duelTracker=duel==null?null:new DuelHud.Tracker();
+        missedHud=0;fullDuelUntil=0;lastDecision=0;captureInterval=345;
         practiceLog=practice?new StringBuilder():null;
         tasks=selected(this);queued=tasks.size()>1;
         combatStrip=false;previousExit=null;skill=0;exitChecks=0;
         int id=++generation;
         panel.clearMark();
         if(ocr==null)ocr=new RaidOcr();
-        main.postDelayed(timeout,practice?33000:isDuel()?DuelFlow.SETUP_TIMEOUT_MS:18000);
+        if(!practice)main.postDelayed(timeout,isDuel()?DuelFlow.SETUP_TIMEOUT_MS:18000);
         capture(id,null);
     }
     private void capture(int id,Rect prior){
@@ -139,6 +145,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
         main.postDelayed(()->{
             if(!valid(id))return;
             if(sharing){
+                requestedAt=SystemClock.uptimeMillis();
                 ShareService.requestFrame((frame,error)->{
                     if(frame==null){if(valid(id))finish(error);}
                     else recognize(id,prior,frame);
@@ -190,6 +197,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
         boolean needsMap=seeking(),doingWealth=isWealth(),doingDuel=isDuel(),doingTrial=isTrial(),doingRealm=isRealm(),checkStreet=doingRealm&&!realm.playing;
         boolean checkHome=doingDuel&&duel.checkVillage(),setup=doingDuel&&duel.setup(),playing=doingDuel&&duel.playing();
         boolean practice=doingDuel&&duel.practice();
+        boolean fastDuel=playing&&started>=fullDuelUntil&&width>=1440&&width<height*2.45f;
         DuelHud.Tracker tracker=duelTracker;
         boolean allowPriority=!doingWealth&&tasks.contains(WEALTH)&&needsMap;
         boolean canBackOut=!combatStrip&&!playing&&!practice&&(!doingRealm||!realm.playing)
@@ -199,9 +207,12 @@ public final class PilotService extends AccessibilityService implements SharedPr
         worker.execute(()->{
             try{
                 if(finder==null)finder=new GlyphFinder(getAssets().open("probes.csv"));
-                float scale=Math.min(1f,Math.min(1440f/width,720f/height));
+                float scale=Math.min(1f,Math.min((fastDuel?1280f:1440f)/width,720f/height));
                 int w=Math.round(width*scale),h=Math.round(height*scale);
-                int[] pixels=new int[w*h];
+                // The single recognition worker owns this buffer. Only points and
+                // scores leave the duel reader, never the source pixels.
+                if(playing&&(duelPixels==null||duelPixels.length!=w*h))duelPixels=new int[w*h];
+                int[] pixels=playing?duelPixels:new int[w*h];
                 Bitmap view=Bitmap.createScaledBitmap(frame,w,h,true);
                 view.getPixels(pixels,0,w,0,0,w,h);
                 if(view!=frame)view.recycle();
@@ -256,7 +267,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
                     DuelHud hud=allowFight?tracker.inspectFrame(pixels,w,h,practice):null;
                     DuelVision.Scene scene=hud==null&&!practice?duelVision.inspect(pixels,w,h,setup,playing,village):DuelVision.NONE;
                     if((checkHome||(!setup&&canBackOut))&&!village&&scene.kind==DuelVision.Kind.NONE&&returnPage(id,pixels,w,h,scale,width,height,started))return;
-                    main.post(()->advanceDuel(id,scene,village,hud,scale,width,height,started));
+                    main.post(()->advanceDuel(id,scene,village,hud,scale,width,height,started,practice&&allowFight));
                     return;
                 }
                 if(doingWealth||allowPriority){
@@ -341,11 +352,40 @@ public final class PilotService extends AccessibilityService implements SharedPr
         if(!valid(id)||!isRealm())return;
         recovery.clear();
         long now=SystemClock.elapsedRealtime();
+        if(realm.substitute(f,now)){
+            int x=Math.round(w/2f+556*f.sx()/scale),y=Math.round(h/2f+470*f.sy()/scale);
+            panel.setStatus("秘境 · 受击替身",true);
+            Runnable escape=()->{
+                if(!valid(id)||!isRealm()||!unchanged(x,y,w,h))return;
+                if(panel.covers(x,y)){finish("请移开遮挡替身的悬浮窗");return;}
+                Log.i(TAG,"realm substitute hp="+f.hp());
+                stroke(id,x,y,x,y,72,()->nextRealmFrame(id));
+            };
+            if(heldStroke!=null)releasePointer(id,escape);
+            else escape.run();
+            return;
+        }
+        if(skillUntil!=0&&heldStroke!=null&&
+                (f.state()==RealmFlow.State.BATTLE||f.state()==RealmFlow.State.UNKNOWN)){
+            // Skill effects can hide the HUD. Explicit results still release immediately.
+            realm.observe(f,now);
+            long left=skillUntil-SystemClock.uptimeMillis();
+            if(left>500)nextRealmFrame(id);
+            else main.postDelayed(()->{
+                if(valid(id)&&heldStroke!=null&&skillUntil!=0){
+                    Log.i(TAG,"realm hold complete");
+                    releasePointer(id,()->nextRealmFrame(id));
+                }
+            },Math.max(0,left-16));
+            return;
+        }
         if(heldStroke!=null&&f.state()!=RealmFlow.State.BATTLE){
             releasePointer(id,()->advanceRealm(id,f,scale,w,h,started));
             return;
         }
         boolean first=!realm.entered,act=realm.act(f,now);
+        RealmFlow.Frame target=realm.retryTarget(f);
+        if(f.state()==RealmFlow.State.FAILED)combatStrip=false;
         if(!realm.playing&&f.state()!=RealmFlow.State.UNKNOWN)panel.roomPosition();
         if(first&&realm.entered)extendTimeout();
         if(realm.returned){
@@ -372,26 +412,37 @@ public final class PilotService extends AccessibilityService implements SharedPr
             panel.setStatus(switch(move.mode()){
                 case SEARCH -> "秘境 · 搜索敌人";
                 case CHASE -> "秘境 · 追击中";
-                case CLOSE -> "秘境 · 近身放技能";
+                case SEAL -> "秘境 · 前往蓝色封印";
+                case STAND -> "秘境 · 踩住机关";
+                case BLACK -> "阴炎 · 左跑取黑色";
+                case WHITE -> "阳炎 · 右跑取白色";
+                case CLOSE -> move.key()==RealmFlow.Key.ULTIMATE?"秘境 · 释放奥义":move.key()==RealmFlow.Key.PUNCH?"秘境 · 长按普攻":
+                        move.duration()==RealmFlow.SECOND_HOLD_MS?"秘境 · 二技能长按7秒":move.duration()>500?"秘境 · 长按技能":"秘境 · 释放技能";
             },true);
+            if(move.mode()==RealmFlow.Mode.STAND){
+                if(heldStroke!=null)releasePointer(id,()->nextRealmFrame(id));
+                else nextRealmFrame(id);
+                return;
+            }
             float sx=f.sx()/scale,sy=f.sy()/scale;
             Runnable actNow=()->realmCombo(id,w,h,sx,sy,started,move);
             if(move.mode()==RealmFlow.Mode.CLOSE&&heldStroke!=null)releasePointer(id,()->main.postDelayed(actNow,45));
             else actNow.run();
             return;
         }
-        panel.setStatus(switch(f.state()){
+        panel.setStatus(switch(target.state()){
+            case FAILED -> "秘境 · 失败后重试";
             case FULL -> "队伍已满，等待队友准备";
             case STREET -> "进入秘境探险";
             case SYSTEM_MATCH,REMATCH -> "秘境 · 系统匹配";
             case READY -> "秘境 · 准备";
-            case START -> "队友均已准备，核对出战";
+            case START -> target!=f?"秘境 · 重新出战":"队友均已准备，核对出战";
             default -> realm.playing?"等待战斗画面":"等待组队或加载";
         },true);
         if(!act||SystemClock.uptimeMillis()-started>1300){
             main.postDelayed(()->capture(id,null),300);return;
         }
-        touch(id,Math.round(f.x()/scale),Math.round(f.y()/scale),w,h,started,
+        touch(id,Math.round(target.x()/scale),Math.round(target.y()/scale),w,h,started,
             ()->main.postDelayed(()->capture(id,null),800));
     }
     private void nextRealmFrame(int id){
@@ -416,18 +467,17 @@ public final class PilotService extends AccessibilityService implements SharedPr
             return;
         }
         if(heldStroke!=null){releasePointer(id,()->nextRealmFrame(id));return;}
-        GestureDescription.Builder batch=new GestureDescription.Builder();
-        int offset=0;
-        for(RealmFlow.Key key:move.attacks()){
-            int tx=Math.round(w/2f+(key.x-1320)*sx),ty=Math.round(h/2f+(key.y-608)*sy);
-            if(!unchanged(tx,ty,w,h))return;
-            if(panel.covers(tx,ty)){finish("请把悬浮窗移出技能区");return;}
-            Path tap=new Path();tap.moveTo(tx,ty);
-            batch.addStroke(new GestureDescription.StrokeDescription(tap,offset,52));
-            offset+=key==RealmFlow.Key.PUNCH?88:110;
-        }
-        Log.i(TAG,"realm move=CLOSE stick=false taps=ultimate,first,second,punch,punch");
-        sendGesture(id,batch.build(),()->nextRealmFrame(id));
+        RealmFlow.Key key=move.key();
+        int tx=Math.round(w/2f+(key.x-1320)*sx),ty=Math.round(h/2f+(key.y-608)*sy);
+        if(!unchanged(tx,ty,w,h))return;
+        if(panel.covers(tx,ty)){finish("请把悬浮窗移出技能区");return;}
+        Log.i(TAG,"realm move=CLOSE key="+key+" duration="+move.duration());
+        if(move.duration()>500){
+            skillUntil=SystemClock.uptimeMillis()+move.duration();
+            pointer(id,tx,ty,tx,ty,80,true,()->nextRealmFrame(id));
+            main.removeCallbacks(holdTimeout);
+            main.postDelayed(holdTimeout,move.duration()+950);
+        }else stroke(id,tx,ty,tx,ty,move.duration(),()->nextRealmFrame(id));
     }
     private void advanceTrial(int id,TrialFlow.Match match,float scale,int width,int height,long started){
         if(!valid(id)||!isTrial())return;
@@ -497,7 +547,11 @@ public final class PilotService extends AccessibilityService implements SharedPr
     }
     private void duelLog(String entry){
         Log.i(TAG,entry);
-        if(practiceLog!=null&&practiceLog.length()<160000)
+        if(practiceLog!=null&&practiceLog.length()>=160000){
+            int cut=practiceLog.indexOf("\n",40000);
+            practiceLog.delete(0,cut<0?practiceLog.length():cut+1);
+        }
+        if(practiceLog!=null)
             practiceLog.append('@').append(SystemClock.elapsedRealtime()).append(' ').append(entry).append('\n');
     }
     private void savePractice(){
@@ -523,12 +577,20 @@ public final class PilotService extends AccessibilityService implements SharedPr
         });
     }
     private void advanceDuel(int id,DuelVision.Scene scene,boolean village,DuelHud hud,
-                             float scale,int width,int height,long started){
+                             float scale,int width,int height,long started,boolean practiceVisible){
         if(!valid(id)||!isDuel())return;
         recovery.clear();
-        DuelFlow.Step step=duel.next(SystemClock.elapsedRealtime(),scene,village,hud,Math.round(width*scale));
+        long decision=SystemClock.uptimeMillis();
+        long interval=lastDecision==0?0:decision-lastDecision;
+        lastDecision=decision;
+        if(hud!=null)missedHud=0;
+        else if(decision>=fullDuelUntil&&(duel.practice()||combatStrip)&&++missedHud>=3){
+            fullDuelUntil=decision+1600;
+            missedHud=0;
+        }
+        DuelFlow.Step step=duel.next(SystemClock.elapsedRealtime(),scene,village,hud,Math.round(width*scale),practiceVisible);
         duelLog("duel="+(duel.practice()?"PRACTICE":scene.kind)+" "+step.action+" "+step.note+
-                " ms="+(SystemClock.uptimeMillis()-started)+(hud==null?"":" "+hud+" scale="+hud.scale+" "+duel.trace())
+                " captureMs="+(started-requestedAt)+" intervalMs="+interval+" ms="+(decision-started)+(hud==null?"":" "+hud+" scale="+hud.scale+" "+duel.trace())
                 +" updates="+duel.policy().updates()+" samples="+duel.policy().samples());
         Runnable dispatch=()->dispatchDuel(id,step,hud,scale,width,height,started);
         boolean continuing=step.command!=null&&(steering?step.command.end!=null:
@@ -549,7 +611,9 @@ public final class PilotService extends AccessibilityService implements SharedPr
         Runnable again=()->{
             long gap=sharing?0:combatStrip?captureInterval-(SystemClock.uptimeMillis()-requestedAt):
                     370-(SystemClock.uptimeMillis()-started)-180;
-            main.postDelayed(()->capture(id,null),Math.max(step.delay,gap));
+            // Shared frames are already paced by the display and recognition worker.
+            long delay=sharing&&hud!=null&&step.action==DuelFlow.Action.WAIT?0:step.delay;
+            main.postDelayed(()->capture(id,null),Math.max(delay,gap));
         };
         if(step.action==DuelFlow.Action.WAIT){again.run();return;}
         int x=Math.round(step.x/scale),y=Math.round(step.y/scale);
@@ -586,11 +650,36 @@ public final class PilotService extends AccessibilityService implements SharedPr
                 else again.run();
                 return;
             }
+            // Only a substitution counter can schedule a second skill here.
+            boolean counter=c.action==DuelCombat.Action.SUBSTITUTE&&c.follow!=null&&c.follow.action==DuelCombat.Action.SKILL;
+            if(counter&&c.validTarget(hud)&&c.follow.validTarget(hud)){
+                int sx=Math.round(c.follow.at.x/scale),sy=Math.round(c.follow.at.y/scale);
+                if(bounds.contains(sx,sy)&&!panel.covers(sx,sy)){
+                    Path first=new Path(),second=new Path();
+                    first.moveTo(x,y);
+                    second.moveTo(sx,sy);
+                    int delay=DuelCombat.LANDING_MS;
+                    var batch=new GestureDescription.Builder()
+                            .addStroke(new GestureDescription.StrokeDescription(first,0,c.duration))
+                            .addStroke(new GestureDescription.StrokeDescription(second,delay,c.follow.duration));
+                    panel.setStatus("替身接技能",true);
+                    sendGesture(id,batch.build(),()->{
+                        long end=SystemClock.elapsedRealtime();
+                        duel.executed(end-delay-c.follow.duration+c.duration,c);
+                        duel.executed(end,c.follow);
+                        duelLog("duel input completed "+c.action+" -> "+c.follow.action+" delay="+delay);
+                        again.run();
+                    });
+                    return;
+                }
+            }
             Runnable executed=()->{
                 duel.executed(SystemClock.elapsedRealtime(),c);
                 duelLog("duel input completed "+c.action+" at="+c.at+" end="+c.end);
                 if(c.follow!=null&&SystemClock.uptimeMillis()-started<=335&&heldStroke==null
-                        &&c.follow.at==hud.punch&&hud.self!=null&&hud.enemy!=null&&hud.pose==DuelPose.State.VISIBLE){
+                        &&c.follow.at==hud.punch&&hud.self!=null&&hud.enemy!=null
+                        &&(hud.pose==DuelPose.State.VISIBLE||hud.pose==DuelPose.State.HIGH
+                        &&(c.action==DuelCombat.Action.AIR_CHASE||c.action==DuelCombat.Action.TURN))){
                     int px=Math.round(hud.punch.x/scale),py=Math.round(hud.punch.y/scale);
                     if(!valid(id)||!unchanged(px,py,width,height))return;
                     if(!panel.covers(px,py)){
@@ -626,7 +715,11 @@ public final class PilotService extends AccessibilityService implements SharedPr
         // Drive to the edge quickly, spend the rest of the interval at full
         // deflection, and keep steering from there on the next distant frame.
         steering=true;
-        int ramp=55;
+        if(command.keepMoving()&&heldStroke!=null&&Math.abs(heldX-ex)<=1&&heldY==ey){
+            pointer(id,ex,ey,ex,ey,command.duration,true,done);
+            return;
+        }
+        int ramp=command.keepMoving()?38:55;
         pointer(id,x,y,ex,ey,ramp,true,()->pointer(id,ex,ey,ex,ey,
                 command.duration-ramp,command.keepMoving(),done));
     }
@@ -646,6 +739,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
         sendStroke(id,next,done);
     }
     private void releasePointer(int id,Runnable done){
+        skillUntil=0;
         pointer(id,heldX,heldY,heldX,heldY,16,false,done);
     }
     private void afterTask(int id,String message,int[] exit,float scale,int width,int height,long started){
@@ -723,6 +817,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
     }
     private void extendTimeout(){
         main.removeCallbacks(timeout);
+        if(duel!=null&&duel.practice())return;
         main.postDelayed(timeout,isRealm()?900000L:isTrial()?100000L:isDuel()?550000L:isWealth()?220000L:28*60*1000L);
     }
     private void evaluate(int id,Rect prior,Bitmap frame,GlyphFinder.Result result,float scale,long started){
@@ -816,7 +911,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
         if(panel!=null){panel.clearMark();panel.hideForCapture(false);panel.setStatus(note,false);}
         Log.i(TAG,note);
     }
-    private void cancel(){finish("已停止");}
+    private void cancel(){finish(duel!=null&&duel.practice()?duel.practiceSummary():"已停止");}
     @Override public void onInterrupt(){if(running)cancel();}
     @Override public void onDestroy(){
         connected=false;
@@ -830,4 +925,3 @@ public final class PilotService extends AccessibilityService implements SharedPr
         super.onDestroy();
     }
 }
-

@@ -61,6 +61,8 @@ public final class ShareService extends Service {
     private int width, height, density, rotation, contentWidth, contentHeight;
     private ImageReader reader;
     private Callback pending;
+    private boolean copying;
+    private final Runnable idleDetach = () -> { if (pending == null) closeReader(); };
     private int sequence;
 
     private final Runnable timeout = () -> finish(null, "共享画面超时，请重试");
@@ -176,13 +178,17 @@ public final class ShareService extends Service {
     private void capture(Callback callback) {
         if (pending != null) { callback.done(null, "正在读取画面，请稍候"); return; }
         pending = callback;
-        final int id = ++sequence;
+        ++sequence;
+        MAIN.removeCallbacks(idleDetach);
         try {
-            updateGeometry();
+            if (updateGeometry()) closeReader();
             if (width <= height) { finish(null, "请切换到横屏游戏画面"); return; }
-            reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
-            reader.setOnImageAvailableListener(source -> read(source, id), MAIN);
-            display.setSurface(reader.getSurface());
+            if (reader != null && (reader.getWidth()!=width || reader.getHeight()!=height)) closeReader();
+            if (reader == null) {
+                reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
+                reader.setOnImageAvailableListener(this::read, MAIN);
+                display.setSurface(reader.getSurface());
+            }
             MAIN.postDelayed(timeout, 3000);
         } catch (RuntimeException | OutOfMemoryError e) {
             Log.w(TAG, "Cannot attach frame reader", e);
@@ -190,20 +196,24 @@ public final class ShareService extends Service {
         }
     }
 
-    private void read(ImageReader source, int id) {
-        if (source != reader || id != sequence) return;
+    private void read(ImageReader source) {
+        if (source != reader) return;
+        final int id = sequence;
         try {
             Image image = source.acquireLatestImage();
             if (image == null) return;
-            // Only the worker owns these native buffers until copying finishes.
-            reader = null;
-            detach();
+            // Drain idle frames, never queue copies behind the recognizer.
+            if (pending == null || copying) { image.close(); return; }
+            copying = true;
             copier.execute(() -> {
                 Bitmap frame = null;
-                try (source; image) { frame = copyPixels(image); }
+                try (image) { frame = copyPixels(image); }
                 catch (RuntimeException | OutOfMemoryError e) { Log.w(TAG, "Frame copy failed", e); }
                 Bitmap result = frame;
-                MAIN.post(() -> deliver(id, result));
+                MAIN.post(() -> {
+                    if (source == reader) copying = false;
+                    deliver(id, result);
+                });
             });
         } catch (RuntimeException e) {
             Log.w(TAG, "Cannot acquire frame", e);
@@ -261,13 +271,22 @@ public final class ShareService extends Service {
         catch (RuntimeException e) { Log.w(TAG, "Screen sharing stopped", e); }
     }
 
+    private void closeReader() {
+        MAIN.removeCallbacks(idleDetach);
+        ImageReader old = reader;
+        reader = null;
+        if (old == null) return;
+        detach();
+        old.setOnImageAvailableListener(null, null);
+        if (copying) copier.execute(old::close);
+        else old.close();
+        copying = false;
+    }
+
     private void finish(Bitmap frame, String error) {
         MAIN.removeCallbacks(timeout);
-        if (reader != null) {
-            detach();
-            reader.close();
-            reader = null;
-        }
+        if (error != null) closeReader();
+        else MAIN.postDelayed(idleDetach, 850);
         Callback callback = pending;
         pending = null;
         if (callback != null) callback.done(frame, error);

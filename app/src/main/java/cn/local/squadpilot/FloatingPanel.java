@@ -64,7 +64,7 @@ final class FloatingPanel {
             if(settingsKey!=null)settingsPage(null);
             else if(!busy&&hasSelectedTask(c))onRun.run();
         });
-        practice=label(c,"练习 30 秒",13,INK,true);practice.setGravity(Gravity.CENTER);
+        practice=label(c,"持续练习",13,INK,true);practice.setGravity(Gravity.CENTER);
         button(practice,0xfffbece5,10);
         practice.setOnClickListener(v->{
             if(busy||!DUEL.equals(settingsKey))return;

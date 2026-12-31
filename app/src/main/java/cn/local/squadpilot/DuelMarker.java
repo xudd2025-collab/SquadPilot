@@ -9,6 +9,21 @@ final class DuelMarker {
     // Red adds relative warmth, the lower arc and opposing pairs of rim pixels.
     private static final float[] RED={-8.452858f,4.26393f,5.6524124f,5.808953f,2.702756f,3.542986f,-1.3309443f,-.82505256f,2.7541435f,-.9558696f,3.7859151f,3.0586882f};
     interface Sample {void consider(int x,int y,float[] features);}
+    // A summon can hide the center and most of the upper rim. Keep a
+    // candidate only when both flanks are clean, then check its bottom
+    // curve separately. This hint never enters the paired attack samples.
+    static final class BlueArc implements Sample {
+        private DuelHud.Point center;
+        private float best;
+        @Override public void consider(int x,int y,float[] f){
+            if(f[1]<9/32f||f[4]<2/16f||f[2]!=f[1]||f[3]!=f[1]||f[6]!=0||f[7]!=0)return;
+            float score=f[1]+f[4];
+            if(score>best){best=score;center=new DuelHud.Point(x,y);}
+        }
+        DuelHud.Point verify(byte[] mask,int w,int h,float s){
+            return trackBlue(mask,w,h,s,center);
+        }
+    }
     private static int[] ellipse(int w,float dx,float dy){
         int[] offsets=new int[32];
         for(int i=0;i<32;i++){
@@ -25,8 +40,13 @@ final class DuelMarker {
     }
     static byte[] mask(int[] p,int w,int h){
         byte[] mask=new byte[w*h];
-        for(int i=w*(h*2/5);i<w*h;i++)mask[i]=color(p[i]);
+        fillMask(p,w,h,mask);
         return mask;
+    }
+    static void fillMask(int[] p,int w,int h,byte[] mask){
+        int start=w*(h*2/5);
+        java.util.Arrays.fill(mask,0,start,(byte)0);
+        for(int i=start;i<w*h;i++)mask[i]=color(p[i]);
     }
     // When the circles overlap the front fighter hides the other circle's
     // core. Look only around the independently detected ring. Require an
@@ -221,6 +241,49 @@ final class DuelMarker {
         }
         return result;
     }
+    // A knockback at the right edge exposes two pieces of the red rim
+    // in the gap between the upper skill and the ultimate. Exclude both
+    // circular buttons and require separated bands with a clear outer edge.
+    static DuelHud.Point wallArc(int[] p,int w,int h,float s,DuelHud.Point punch,float size){
+        int step=Math.max(1,Math.round(2*s));
+        int upperX=punch.x-Math.round(103*size),upperY=punch.y-Math.round(76*size);
+        int ultX=punch.x+Math.round(8*size),ultY=punch.y-Math.round(136*size);
+        int upperRadius=Math.round(45*size),ultRadius=Math.round(55*size);
+        int top=-1,bottom=-1;
+        int start=Math.max(h/2,punch.y-Math.round(150*size));
+        int end=Math.min(h-1,punch.y-Math.round(68*size));
+        for(int y=start;y<=end;y+=step){
+            int run=0,longest=0;
+            for(int x=Math.max(0,upperX);x<punch.x-Math.round(14*size);x+=step){
+                int dx=x-upperX,dy=y-upperY,ux=x-ultX,uy=y-ultY;
+                if(dx*dx+dy*dy<=upperRadius*upperRadius||ux*ux+uy*uy<=ultRadius*ultRadius
+                        ||color(p[y*w+x])!=2)run=0;
+                else longest=Math.max(longest,++run);
+            }
+            if(longest*step<13*s)continue;
+            if(top<0)top=y;
+            if(longest*step>=23*s)bottom=y;
+        }
+        if(top<0||bottom-top<28*s||bottom-top>60*s||end-bottom<5*s)return null;
+        return new DuelHud.Point(punch.x-Math.round(20*size),(top+bottom)/2);
+    }
+    // Above our own ring, a red costume pattern and scattered red flecks
+    // can form an arc against the yellow floor. Require a warm footprint
+    // across the ring, not just points on the edge and bright sand inside.
+    private static boolean warmFloor(int[] p,int w,int h,int x,int y,float s){
+        int hot=0;
+        for(int j=-20;j<=20;j+=4){
+            int row=y+Math.round(j*s);
+            if(row<0||row>=h)continue;
+            for(int i=-68;i<=68;i+=4){
+                int col=x+Math.round(i*s);
+                if(col<0||col>=w)continue;
+                int c=p[row*w+col],r=c>>16&255,g=c>>8&255,b=c&255;
+                if(r>185&&r-g>50&&g-b>12&&++hot>=36)return true;
+            }
+        }
+        return false;
+    }
     static DuelHud.Point locate(boolean own,int[] p,byte[] mask,int w,int h,float fit,Sample sample){
         return locate(own,p,mask,w,h,fit,sample,null);
     }
@@ -290,7 +353,7 @@ final class DuelMarker {
                         if(!own){
                             f[9]=warmth/3200f;f[10]=arc/17f;f[11]=opposite/32f;
                         }
-                        if(sample!=null){sample.consider(x,y,f);continue;}
+                        if(sample!=null)sample.consider(x,y,f);
                         float score=0;
                         for(int i=0;i<f.length;i++)score+=f[i]*weights[i];
                         if(!own){
@@ -304,7 +367,11 @@ final class DuelMarker {
                                     &&inner>=7&&halo<=3&&coreScore>=3&&score>0)
                                 score=Math.max(score,2.41f);
                         }
-                        if(score>best){best=score;found=new DuelHud.Point(x,y);}
+                        if(score>best){
+                            if(!own&&self!=null&&Math.abs(x-self.x)<175*fit&&y<self.y-35*fit
+                                    &&!warmFloor(p,w,h,x,y,fit))continue;
+                            best=score;found=new DuelHud.Point(x,y);
+                        }
                     }
                 }
             }

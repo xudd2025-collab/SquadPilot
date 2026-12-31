@@ -97,6 +97,9 @@ public final class TrainDuelRisk {
         t.sequence("now154",92,250,true,true,true);
         t.sequence("sample153",93,250,true,true,true);
         t.sequence("trainc152",48,250,true,true,true);
+        t.sequence("dueltrain40",104,250,true,true,false);
+        t.sequence("dueltest40",56,250,true,true,true);
+        System.out.print("Baseline held out ");evaluate(t.test,DuelRiskWeights.W,false);
         var w=t.fit();
         boolean verbose=java.util.Arrays.asList(args).contains("--verbose");
         System.out.print("Train ");evaluate(t.train,w,verbose);

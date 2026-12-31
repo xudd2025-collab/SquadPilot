@@ -13,7 +13,7 @@ class CheckChase {
    var f=new RealmFlow.Frame(RealmFlow.State.BATTLE,visible?500:0,visible?400:0,x,y,scale,scale);
    var m=flow.move(f,frames++*375L);
    if(m.attacks().length>0){
-    assert visible&&m.x()==0&&m.y()==0&&m.attacks()[0]==RealmFlow.Key.ULTIMATE;
+    assert visible&&m.x()==0&&m.y()==0&&m.key()==RealmFlow.Key.PUNCH&&m.duration()>=1200;
     attacks++;
    }
   }

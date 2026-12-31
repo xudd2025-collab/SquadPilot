@@ -12,6 +12,7 @@ import android.widget.*;
 import static cn.local.squadpilot.Ui.*;
 
 public final class MainActivity extends Activity {
+    private AppUpdates updates;
     private TextView status,action,hint,headline,mode,share,shareNote;
     private Switch floating;
     private Options options;
@@ -88,6 +89,17 @@ public final class MainActivity extends Activity {
         button(share,0xfffcece4,10);pad(share,14,8);
         share.setOnClickListener(v->toggleShare());source.addView(share);
         add(settingsBox,source,M,W,0);
+        divider(settingsBox,17);
+        LinearLayout updateRow=group(this,false);pad(updateRow,17,13);
+        LinearLayout version=group(this,true);
+        add(version,label(this,"应用更新",16,INK,true),M,W,0);
+        TextView check=label(this,"检查更新",13,RED,true);
+        updates=new AppUpdates(this,check);
+        add(version,label(this,"当前版本 "+updates.current,12,SUB,false),M,W,4);
+        flexible(updateRow,version);
+        button(check,0xfffcece4,10);pad(check,14,8);
+        check.setOnClickListener(v->updates.check(true));updateRow.addView(check);
+        add(settingsBox,updateRow,M,W,0);
         add(content,settingsBox,M,W,10);
         action=label(this,"",16,WHITE,true);action.setGravity(Gravity.CENTER);
         button(action,RED,15);action.setOnClickListener(v->{
@@ -203,6 +215,8 @@ public final class MainActivity extends Activity {
                 "进入游戏后，点悬浮窗中的「开始」执行任务";
         hint.setText(spending.isEmpty()?prompt:spending+"，仅本次生效\n"+prompt);
     }
+    @Override protected void onStart(){super.onStart();updates.start();}
+    @Override protected void onStop(){updates.stop();super.onStop();}
     @Override protected void onResume(){super.onResume();handler.post(watch);}
     @Override protected void onPause(){
         handler.removeCallbacks(watch);
@@ -210,6 +224,7 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onDestroy(){
+        updates.close();
         if(dialog!=null)dialog.dismiss();
         super.onDestroy();
     }

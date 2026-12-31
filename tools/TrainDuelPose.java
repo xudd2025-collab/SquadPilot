@@ -25,6 +25,8 @@ public final class TrainDuelPose {
         }
     }
     void labels()throws Exception{
+        add(HIGH,false,"dueltrain40:014,016,017,018");
+        add(VISIBLE,false,"dueltrain40:012,013,048,052,054");
         add(VISIBLE,false,"mobile162a:000,001,002,003 mobile162_fan mobile162b:003,006,008,009");
         add(HIGH,false,"mobile162b:001,002,007 air161_high air161_hit train152:025,027 sample153_021");
         add(DOWN,false,"train152:033,034,035,036 trainc152:029,031 mobile161_down");

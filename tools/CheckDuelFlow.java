@@ -105,14 +105,35 @@ public final class CheckDuelFlow {
         require(skill.action==DuelCombat.Action.SKILL,"near skill");
         require(ai.decide(11180,near,1320).action==DuelCombat.Action.SKILL,"dropped skill consumed");
         ai.completed(11200,skill);
-        require(ai.decide(11400,near,1320).action==DuelCombat.Action.PUNCH,"near punch");
+        require(ai.decide(11400,near,1320).action==DuelCombat.Action.WAIT,"avoid cancelling skill");
+        require(ai.decide(11580,near,1320).action==DuelCombat.Action.PUNCH,"near punch");
+        var missing=new DuelCombat();
+        missing.decide(11000,near,1320);
+        var hidden=new DuelHud(down.punch,down.stick,down.substitute,down.skills,null,down.enemy,190,190,1,true);
+        require(missing.decide(11300,hidden,1320).action==DuelCombat.Action.RETREAT,"recent self marker");
+        require(missing.decide(11700,hidden,1320).action==DuelCombat.Action.WAIT,"expire self marker");
         var retreat=ai.decide(11800,down,1320);
         require(retreat.action==DuelCombat.Action.RETREAT&&retreat.end.x<retreat.at.x,"knockdown");
-        require(ai.decide(12300,near,1320).action==DuelCombat.Action.RETREAT,"rise protection");
-        require(ai.decide(13200,near,1320).action==DuelCombat.Action.RETREAT,"protection ended too early");
-        require(ai.decide(13700,near,1320).action==DuelCombat.Action.PUNCH,"resume");
-        require(ai.decide(13900,away,1320).at==null,"lost opponent");
-        require(ai.decide(14700,away,1320).action==DuelCombat.Action.SEARCH,"missing search");
+        require(retreat.keepMoving()&&retreat.duration<=100,"observe distance during retreat");
+        ai.completed(11800+retreat.duration,retreat);
+        var continued=ai.decide(12300,near,1320);
+        require(continued.keepMoving()&&continued.at==retreat.at,"same stick while still close");
+        ai.completed(12300+continued.duration,continued);
+        require(ai.decide(12420,far,1320).action==DuelCombat.Action.WAIT,"release on separation");
+        var correction=ai.decide(12600,down,1320);
+        require(correction.action==DuelCombat.Action.RETREAT&&correction.keepMoving(),"close again after release");
+        ai.completed(12600+correction.duration,correction);
+        require(ai.decide(13100,down,1320).action==DuelCombat.Action.WAIT,"correction time limit");
+        require(ai.decide(13200,near,1320).action==DuelCombat.Action.WAIT,"protection ended too early");
+        var resume=ai.decide(13500,near,1320);
+        require(resume.action==DuelCombat.Action.TURN&&resume.end.x>resume.at.x,"face opponent after retreat");
+        ai.completed(13500+resume.duration,resume);
+        require(ai.decide(13700,near,1320).action==DuelCombat.Action.SKILL,"retry still lit skill");
+        var track=ai.decide(13900,away,1320);
+        require(track.action==DuelCombat.Action.APPROACH&&track.end.x>track.at.x&&track.follow==null,
+                "follow the last red ring immediately");
+        ai.completed(13900+track.duration,track);
+        require(ai.decide(14700,away,1320).action==DuelCombat.Action.APPROACH,"keep tracking until arrival or timeout");
         var sub=ai.decide(15000,fake(500,450,false,160,true),1320);
         require(sub.action==DuelCombat.Action.SUBSTITUTE,"substitute");
         require(ai.decide(15200,fake(500,450,false,160,true),1320).action==DuelCombat.Action.SUBSTITUTE,"lost substitute");
@@ -136,9 +157,13 @@ public final class CheckDuelFlow {
                 seen?new Point(440,450):null,seen?new Point(440+dx,460):null,
                 hp,enemyHp,1,down,2,meter,combo,1,0x1234567,0x1234567,0x7654321);
     }
+    private static DuelHud cooling(DuelHud h){
+        return new DuelHud(h.punch,h.stick,h.substitute,new Point[]{h.skills[0]},h.self,h.enemy,
+                h.leftHp,h.rightHp,h.scale,h.down,h.leftCharges,h.rightCharges,h.combo,1,0x1234567,0x1234567,0x7654321);
+    }
     private static void strings(){
         var ai=new DuelCombat();
-        var close=fighter(92,190,190,3,0,true,false);
+        var close=cooling(fighter(92,190,190,3,0,true,false));
         ai.decide(10000,close,1320);
         var punch=ai.decide(10400,close,1320);
         require(punch.action==DuelCombat.Action.PUNCH&&punch.duration<=160,"start continuous press without delaying capture");
@@ -147,7 +172,7 @@ public final class CheckDuelFlow {
         for(int i=1;i<=7;i++){
             long now=10430+i*430;
             var air=fighter(90,190,190-i*4,3,i%2==0?0xff00:0xff,i==1||i>=6,false);
-            var hold=ai.decide(now,air,1320);
+            var hold=ai.decide(now,cooling(air),1320);
             require(hold.action==DuelCombat.Action.HOLD&&hold.at==punch.at,"launch continuation "+i);
             ai.completed(now+hold.duration,hold);
         }
@@ -179,6 +204,73 @@ public final class CheckDuelFlow {
         ai=new DuelCombat();
         ai.decide(580,fighter(440,190,190,3,0,true,false),1320);
         ai.decide(1000,fighter(440,190,190,3,0,true,false),1320);
+        for(int initial:new int[]{716,526}){
+            var rushAI=new DuelCombat(true);
+            rushAI.decide(1000,fighter(initial,190,190,3,0,true,false),1320);
+            var intercept=rushAI.decide(1378,fighter(526,190,190,3,0,true,false),1320);
+            require((intercept.action==DuelCombat.Action.SKILL)==(initial==716),"incoming vs stationary at 526");
+        }
+        var counterAI=new DuelCombat(true);
+        counterAI.decide(1000,fake(530,450,false,190,true),1320);
+        var escape=counterAI.decide(1400,fake(530,450,false,172,true),1320);
+        require(escape.action==DuelCombat.Action.SUBSTITUTE,"practice escape");
+        require(escape.follow!=null&&escape.follow.action==DuelCombat.Action.SKILL
+                &&escape.follow.at.x==1040,"buffer counter on substitution");
+        counterAI.completed(1490,escape);
+        var counterFrame=fake(530,450,false,172,false);
+        var response=counterAI.decide(2010,counterFrame,1320);
+        require(response.action==DuelCombat.Action.SKILL&&response.validTarget(counterFrame),
+                "close counter after consumed substitute: "+response.action);
+        var blocked=new DuelCombat(true);
+        blocked.decide(1000,fake(530,450,false,190,true),1320);
+        var dodge=blocked.decide(1400,fake(530,450,false,172,true),1320);
+        blocked.completed(1472,dodge);
+        require(dodge.follow.duration==120,"longer skill input");
+        blocked.completed(2100,dodge.follow);
+        for(int t:new int[]{2220,2379,2450}){
+            var lock=blocked.decide(t,counterFrame,1320);
+            require(lock.action==DuelCombat.Action.WAIT&&lock.follow==null,"no early linked punch "+t);
+        }
+        var retry=blocked.decide(2620,counterFrame,1320);
+        require(retry.action==DuelCombat.Action.SKILL,"retry lit skill after landing");
+        blocked.completed(2740,retry);
+        require(blocked.decide(2980,counterFrame,1320).action==DuelCombat.Action.WAIT,"protect retry");
+        require(blocked.decide(3250,counterFrame,1320).action==DuelCombat.Action.WAIT,"only one retry");
+        require(blocked.decide(3900,counterFrame,1320).action!=DuelCombat.Action.WAIT,"bounded recovery");
+        var edgeAI=new DuelCombat(true);
+        edgeAI.decide(1000,fake(580,450,false,190,true),1320);
+        edgeAI.completed(1490,edgeAI.decide(1400,fake(580,450,false,172,true),1320));
+        var edgeFrame=fake(580,450,false,172,false);
+        var faceEdge=edgeAI.decide(2010,edgeFrame,1320);
+        require(faceEdge.action==DuelCombat.Action.SKILL&&faceEdge.validTarget(edgeFrame),"counter immediately at punch boundary");
+        edgeAI.completed(2110,faceEdge);
+        require(edgeAI.decide(2390,edgeFrame,1320).action!=DuelCombat.Action.SKILL,"single counter per substitution");
+        var retrySub=new DuelCombat();
+        retrySub.decide(1000,close,1320);
+        var firstSub=retrySub.decide(1400,fighter(80,174,190,3,0,true,false),1320);
+        require(firstSub.action==DuelCombat.Action.SUBSTITUTE,"first escape");
+        retrySub.completed(1490,firstSub);
+        retrySub.decide(1940,fighter(80,174,190,3,0,true,false),1320);
+        require(retrySub.decide(2430,fighter(80,160,190,3,0,true,false),1320).action==
+                DuelCombat.Action.SUBSTITUTE,"fresh loss with still lit substitute");
+        for(int distance:new int[]{115,210,350,0}){
+            var test=new DuelCombat();
+            var start=fighter(270,190,190,3,0,true,false);
+            test.decide(1000,start,1320);
+            var cast=test.decide(1420,start,1320);
+            require(cast.action==DuelCombat.Action.SKILL,"opening skill");
+            test.completed(1510,cast);
+            var next=test.decide(2120,fighter(distance==0?270:distance,190,distance==0?190:170,3,0,true,false),1320);
+            if(distance==0)require(next.action!=DuelCombat.Action.CHASE,"miss cannot trigger chase");
+            if(distance==115)require(next.action==DuelCombat.Action.PUNCH,"punch after close skill");
+            if(distance==210)require(next.action==DuelCombat.Action.CHASE&&next.follow!=null,"dash into punch after skill");
+            if(distance==350){
+                require(next.action==DuelCombat.Action.CHASE&&next.follow==null,"long skill knockback");
+                test.completed(2260,next);
+                require(test.decide(2600,fighter(120,190,170,3,0,true,false),1320).action==
+                        DuelCombat.Action.PUNCH,"resume with a punch when the skill chase reaches contact");
+            }
+        }
         var threat=fighter(270,190,190,3,0,true,false);
         var counter=ai.decide(1420,threat,1320);
         require(counter.action==DuelCombat.Action.SKILL&&threat.ordinary(counter.at),"intercept");
@@ -203,7 +295,7 @@ public final class CheckDuelFlow {
         require(run.keepMoving(),"push stick until in range");
         ai.completed(1760,run);
         var shifted=new DuelHud(far.punch,new Point(245,465),far.substitute,far.skills,far.self,
-                new Point(946,460),190,190,1,false);
+                new Point(1006,460),190,190,1,false);
         var next=ai.decide(1900,shifted,1320);
         require(next.keepMoving()&&next.at==run.at&&next.end.x==run.end.x,"no joystick drift");
         ai.dropped();
@@ -242,16 +334,16 @@ public final class CheckDuelFlow {
         var middle=fighter(115,190,190,3,0,true,false);
         ai.decide(1000,middle,1320);
         var c=ai.decide(1400,middle,1320);
-        require(c.action==DuelCombat.Action.SKILL&&c.at==middle.skills[1],"learned decision");
+        require(c.action==DuelCombat.Action.SKILL,"skill priority even at close range");
         var fresh=new DuelCombat(true);
         fresh.decide(1000,middle,1320);
-        require(fresh.decide(1400,middle,1320).action==DuelCombat.Action.PUNCH,"untrained decision");
+        require(fresh.decide(1400,middle,1320).action==DuelCombat.Action.SKILL,"untrained skill priority");
     }
     private static void facing(){
         for(int sign:new int[]{1,-1}){
             var ai=new DuelCombat(true);
-            var front=fighter(sign*100,190,190,3,0,true,false);
-            var behind=fighter(-sign*68,190,190,3,0,true,false);
+            var front=cooling(fighter(sign*100,190,190,3,0,true,false));
+            var behind=cooling(fighter(-sign*68,190,190,3,0,true,false));
             ai.decide(1000,front,1320);
             ai.completed(1710,ai.decide(1400,front,1320));
             var turn=ai.decide(1830,behind,1320);
@@ -275,6 +367,9 @@ public final class CheckDuelFlow {
         return new DuelHud(new Point(1272,541),new Point(201,508),new Point(1023,589),
                 new Point[]{new Point(1164,460),new Point(1149,589)},self,enemy,208,hp,1.09f,down);
     }
+    private static DuelHud launchCooling(DuelHud h){
+        return new DuelHud(h.punch,h.stick,h.substitute,new Point[0],h.self,h.enemy,h.leftHp,h.rightHp,h.scale,h.down);
+    }
     private static void pursuit(){
         // Measured on the phone. Previously waited for two more captures
         // (863 ms) at 829,546 and reached the target after it landed.
@@ -282,7 +377,7 @@ public final class CheckDuelFlow {
         var first=launch(null,new Point(593,554),163,false);
         for(int mode=0;mode<=4;mode++){
             var ai=new DuelCombat(true);
-            ai.decide(1000,start,1440);
+            ai.decide(1000,launchCooling(start),1440);
             var punch=ai.decide(1433,start,1440);
             require(punch.action==DuelCombat.Action.PUNCH,"open launch");
             ai.completed(1433+punch.duration,punch);
@@ -313,7 +408,7 @@ public final class CheckDuelFlow {
         }
         for(int sign:new int[]{1,-1}){
             var ai=new DuelCombat(true);
-            var near=fighter(100*sign,190,190,3,0,true,false);
+            var near=cooling(fighter(100*sign,190,190,3,0,true,false));
             ai.decide(1000,near,1320);
             ai.completed(1475,ai.decide(1350,near,1320));
             var fly=new DuelHud(near.punch,near.stick,null,new Point[]{near.skills[0]},near.self,
@@ -328,10 +423,12 @@ public final class CheckDuelFlow {
             require(next.action==DuelCombat.Action.HOLD,"continue after chase");
             ai.completed(2070+next.duration,next);
             require(ai.decide(2420,fighter(sign*84,190,175,3,0,true,true),1320).action==
-                    DuelCombat.Action.RETREAT,"end chase on protection");
+                    DuelCombat.Action.HOLD,"continue while health is still dropping");
+            require(ai.decide(2870,fighter(sign*84,190,175,3,0,true,true),1320).action==
+                    DuelCombat.Action.RETREAT,"end chase once damage stops on landing");
         }
         var ai=new DuelCombat(true);
-        ai.decide(1000,start,1440);
+        ai.decide(1000,launchCooling(start),1440);
         ai.completed(1475,ai.decide(1350,start,1440));
         for(int i=1;i<=14;i++){
             long t=1350+350L*i;
@@ -341,7 +438,7 @@ public final class CheckDuelFlow {
         }
         require(ai.decide(6600,null,1440).at==null,"release on lost hud");
         ai=new DuelCombat(true);
-        ai.decide(1000,start,1440);
+        ai.decide(1000,launchCooling(start),1440);
         ai.completed(1475,ai.decide(1350,start,1440));
         var flash=ai.decide(1700,launch(null,new Point(590,366),162,false),1440);
         require(flash.action==DuelCombat.Action.HOLD,"do not drop on a vertical flash");
@@ -349,7 +446,7 @@ public final class CheckDuelFlow {
         var clear=ai.decide(2050,launch(new Point(475,498),new Point(711,546),158,false),1440);
         require(clear.action==DuelCombat.Action.SKILL,"skill on visible knockback without waiting for closing speed");
         ai=new DuelCombat(true);
-        var far=fighter(430,190,190,3,0,true,false);
+        var far=fighter(510,190,190,3,0,true,false);
         ai.decide(1000,far,1320);ai.decide(1350,far,1320);
         var noise=new DuelHud(far.punch,new Point(483,433),null,far.skills,far.self,far.enemy,190,190,1,false);
         require(ai.decide(1700,noise,1320).at==null,"ignore displaced stick");
@@ -361,8 +458,8 @@ public final class CheckDuelFlow {
         for(int mode=0;mode<6;mode++){
             var ai=new DuelCombat(true);
             var near=launch(new Point(442,522),new Point(453,558),152,false);
-            ai.decide(4630,near,1440);
-            var punch=ai.decide(4935,near,1440);
+            ai.decide(4630,launchCooling(near),1440);
+            var punch=ai.decide(4935,launchCooling(near),1440);
             require(punch.action==DuelCombat.Action.PUNCH,"long launch opener");
             ai.completed(5012,punch);
             var initial=ai.decide(5275,launch(new Point(453,516),new Point(449,554),150,false),1440);
@@ -389,12 +486,12 @@ public final class CheckDuelFlow {
             var result=ai.decide(mode==5?7130:6752,fresh,1440);
             switch(mode){
                 case 0 -> {
-                    require(result.action==DuelCombat.Action.CHASE&&result.at==push.at&&result.keepMoving(),
-                            "blue returns far away: stay on the original stick");
+                    require(result.action==DuelCombat.Action.SKILL&&fresh.ordinary(result.at),
+                            "cast when blue returns in range");
                     ai.completed(6752+result.duration,result);
                     var inReach=ai.decide(6995,launch(new Point(592,526),new Point(818,554),145,false),1440);
-                    require(inReach.action==DuelCombat.Action.SKILL&&inReach.at.x<1200,
-                            "catch before landing at 7403");
+                    require(inReach.action!=DuelCombat.Action.SKILL,
+                            "avoid duplicate cast");
                 }
                 case 1 -> require(result.action==DuelCombat.Action.SKILL&&fresh.ordinary(result.at),
                         "catch after two real capture intervals");
@@ -406,14 +503,14 @@ public final class CheckDuelFlow {
             }
         }
         var ai=new DuelCombat(true);
-        var far=fighter(430,190,190,3,0,true,false);
+        var far=fighter(510,190,190,3,0,true,false);
         ai.decide(1000,far,1320);
         var move=ai.decide(1350,far,1320);
         ai.completed(1350+move.duration,move);
         var approach=fighter(255,190,190,3,0,true,false);
         var brake=new DuelHud(far.punch,far.stick,null,new Point[0],far.self,approach.enemy,190,190,1,false);
         var stop=ai.decide(1700,brake,1320);
-        require(!stop.keepMoving(),"release near target");
+        require(stop.action==DuelCombat.Action.RETREAT&&stop.keepMoving()&&stop.end.y!=stop.at.y,"redirect forward push into sustained dodge");
         ai.completed(1700+stop.duration,stop);
         var released=new DuelHud(far.punch,new Point(244,465),null,far.skills,far.self,far.enemy,190,190,1,false);
         var resume=ai.decide(2050,released,1320);
@@ -426,11 +523,21 @@ public final class CheckDuelFlow {
         for(Kind k:new Kind[]{Kind.GEAR,LIST,Kind.TAB,Kind.NINJA,Kind.START})
             require(step(practice,1200,k).action==WAIT,"practice cannot navigate");
         require(step(practice,5000,Kind.START).action==STOP,"missing practice");
+        var respawn=new DuelFlow(true);
+        for(int ms=1000;ms<=7000;ms+=500){
+            var pause=respawn.next(ms,DuelVision.NONE,false,null,1320,true);
+            require(pause.action==WAIT&&pause.command==null,"practice visible during respawn");
+        }
+        require(respawn.next(10600,DuelVision.NONE,false,null,1320,false).action==STOP,"left practice after respawn");
         practice=new DuelFlow(true);
         var close=fake(541,452,false,190,true);
         require(practice.next(1000,DuelVision.NONE,false,close,1320).action==WAIT,"first sight");
         require(practice.next(1430,DuelVision.NONE,false,close,1320).action==COMBAT,"practice attack");
-        require(practice.next(31000,DuelVision.NONE,false,close,1320).action==STOP,"practice limit");
+        for(long t:new long[]{31000L,34000L,600000L,3600000L,86400000L}){
+            require(practice.next(t,DuelVision.NONE,false,close,1320).action!=STOP,"unlimited practice");
+            require(practice.next(t+420,DuelVision.NONE,false,close,1320).action==COMBAT,"practice still acts");
+        }
+        require(practice.next(86405000L,DuelVision.NONE,false,null,1320,false).action==STOP,"stop on leaving practice");
         for(boolean on:new boolean[]{false,true}){
             var f=queued(on);
             for(int i=0;i<35;i++)require(step(f,13000+i*400,Kind.START).action==WAIT,"duplicate start");
