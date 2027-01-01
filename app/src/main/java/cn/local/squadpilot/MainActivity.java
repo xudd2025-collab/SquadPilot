@@ -100,14 +100,25 @@ public final class MainActivity extends Activity {
         button(check,0xfffcece4,10);pad(check,14,8);
         check.setOnClickListener(v->updates.check(true));updateRow.addView(check);
         add(settingsBox,updateRow,M,W,0);
+        divider(settingsBox,17);
+        LinearLayout notes=group(this,false);
+        pad(notes,17,13);
+        button(notes,0,16);
+        flexible(notes,label(this,"本版更新内容",16,INK,true));
+        notes.addView(label(this,"查看  ›",14,0xffb0391d,true));
+        notes.setOnClickListener(v->updates.showCurrent());
+        add(settingsBox,notes,M,W,0);
         add(content,settingsBox,M,W,10);
         action=label(this,"",16,WHITE,true);action.setGravity(Gravity.CENTER);
         button(action,RED,15);action.setOnClickListener(v->{
-            if(hasSelectedTask(this)){
-                if(!PilotService.connected){settings();return;}
-                if(Build.VERSION.SDK_INT<30&&!ShareService.active()){toggleShare();return;}
+            if(!PilotService.connected){
+                showAccessPrompt();
+                return;
             }
-            if(PilotService.connected&&!enabled(this,SHOW))floating.setChecked(true);
+            if(hasSelectedTask(this)&&Build.VERSION.SDK_INT<30&&!ShareService.active()){
+                toggleShare();return;
+            }
+            if(!enabled(this,SHOW))floating.setChecked(true);
             Intent game=getPackageManager().getLaunchIntentForPackage(GAME);
             if(game==null){Toast.makeText(this,"未找到火影忍者手游",Toast.LENGTH_LONG).show();return;}
             game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
@@ -181,6 +192,30 @@ public final class MainActivity extends Activity {
         catch(RuntimeException e){Toast.makeText(this,Build.VERSION.SDK_INT<30?
                 "未获屏幕共享授权，请重新开启共享":"系统未允许共享，可继续用系统截图",Toast.LENGTH_LONG).show();}
     }
+    private Dialog accessPrompt;
+    private void showAccessPrompt(){
+        if(accessPrompt!=null)return;
+        android.app.AlertDialog prompt=new android.app.AlertDialog.Builder(this)
+                .setTitle("请开启无障碍服务")
+                .setMessage("即将自动跳转到无障碍设置。请开启「火影任务助手」，再返回助手进入游戏。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("立即跳转",null)
+                .create();
+        accessPrompt=prompt;
+        Runnable open=()->{
+            if(!prompt.isShowing()||isFinishing()||isDestroyed())return;
+            prompt.dismiss();
+            if(!PilotService.connected)settings();
+            else refresh();
+        };
+        prompt.setOnDismissListener(d->{
+            handler.removeCallbacks(open);
+            accessPrompt=null;
+        });
+        prompt.show();
+        prompt.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->open.run());
+        handler.postDelayed(open,2000);
+    }
     private void settings(){
         try{startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));}
         catch(ActivityNotFoundException e){startActivity(new Intent(Settings.ACTION_SETTINGS));}
@@ -199,13 +234,14 @@ public final class MainActivity extends Activity {
         String spending=spendingNote(this);
         if(details!=null)details.refresh();
         headline.setText(!selected?"选择任务":keys.size()>1?"已选 "+keys.size()+" 项":taskName(keys.get(0)));
-        mode.setText(!selected?"可直接进入游戏，稍后再选任务":summary(keys));
-        action.setText(!selected?(live&&!show?"打开悬浮窗并进入游戏":"进入游戏"):!live?"开启无障碍服务":Build.VERSION.SDK_INT<30&&!ShareService.active()?
-                "开启屏幕共享":show?"进入游戏":"打开悬浮窗并进入游戏");
+        mode.setText(!selected?"可在进入游戏后选择任务":summary(keys));
+        boolean needsShare=selected&&Build.VERSION.SDK_INT<30&&!ShareService.active();
+        action.setText(!live?"进入游戏":needsShare?"开启屏幕共享":
+                show?"进入游戏":"打开悬浮窗并进入游戏");
         hint.setTextColor(spending.isEmpty()?SUB:0xffaf3a1b);
-        String prompt=!selected?(live?"进入游戏后，可在悬浮窗中勾选任务":"可直接进入游戏。使用悬浮窗前请开启无障碍服务"):
-                !live?"在系统无障碍设置中启用「火影任务助手」":
-                Build.VERSION.SDK_INT<30&&!ShareService.active()?"请授权共享整个屏幕，再进入游戏":
+        String prompt=!live?"请在系统无障碍设置中启用「火影任务助手」，再返回助手进入游戏":
+                !selected?"进入游戏后，可在悬浮窗中勾选任务":
+                needsShare?"请授权共享整个屏幕，再进入游戏":
                 keys.contains(REALM)?"秘境挑战单独组队，和生存挑战、决斗场分开运行。会消耗挑战券":
                 keys.contains(TRIAL)?"生存挑战和决斗场需分开运行。扫荡后请核对结果":
                 keys.size()==1&&keys.contains(DUEL)?"进入练习场后，点悬浮窗的「练习设置」→「持续练习」":
@@ -218,6 +254,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStop(){updates.stop();super.onStop();}
     @Override protected void onResume(){super.onResume();handler.post(watch);}
     @Override protected void onPause(){
+        if(accessPrompt!=null)accessPrompt.dismiss();
         handler.removeCallbacks(watch);
         if(details!=null)details.cancelGoldConfirmation();
         super.onPause();

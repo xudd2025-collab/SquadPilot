@@ -21,7 +21,7 @@ final class Ui {
             WHITE=0xffffffff, LINE=0xffedeae4, M=-1, W=-2;
     static final String GAME="com.tencent.KiHan", SHOW="overlay", TASK="task", MARK="mark", GOLD="gold";
     static final String WEALTH="wealth", WEALTH_GOLD="wealth_gold";
-    static final String RECRUIT="recruit", HALL="hall", REALM="realm", TRIAL="trial", DUEL="duel";
+    static final String COIN="coin", RANK="rank", RECRUIT="recruit", HALL="hall", REALM="realm", TRIAL="trial", DUEL="duel";
     static final String DUEL_NOTE="普通对战还在优化中，暂时不能匹配";
     static final String COST="每次 100 金币，最多 2 次，共 200 金币";
     static final String ATTACK_COST="只用 1 次，金额以战斗提示为准，不点一键完成";
@@ -32,16 +32,16 @@ final class Ui {
         SharedPreferences p=prefs(c);
         if(GOLD.equals(key))return goldConfirmed&&p.getBoolean(GOLD,false)&&enabled(c,TASK);
         if(WEALTH_GOLD.equals(key))return wealthGoldConfirmed&&p.getBoolean(WEALTH_GOLD,false)&&enabled(c,WEALTH);
-        return p.getBoolean(key,!RECRUIT.equals(key)&&!HALL.equals(key)&&!REALM.equals(key)&&!TRIAL.equals(key)&&!WEALTH.equals(key)&&!DUEL.equals(key));
+        return p.getBoolean(key,!COIN.equals(key)&&!RANK.equals(key)&&!RECRUIT.equals(key)&&!HALL.equals(key)&&!REALM.equals(key)&&!TRIAL.equals(key)&&!WEALTH.equals(key)&&!DUEL.equals(key));
     }
-    static boolean hasSelectedTask(Context c){return enabled(c,RECRUIT)||enabled(c,HALL)||enabled(c,REALM)||enabled(c,TRIAL)||enabled(c,TASK)||enabled(c,WEALTH)||enabled(c,DUEL);}
-    static String taskName(String key){return RECRUIT.equals(key)?"免费招募":HALL.equals(key)?"任务集合所":REALM.equals(key)?"秘境挑战":TRIAL.equals(key)?"生存挑战":DUEL.equals(key)?"决斗场":WEALTH.equals(key)?"丰饶之间":"小队突袭";}
+    static boolean hasSelectedTask(Context c){return enabled(c,COIN)||enabled(c,RANK)||enabled(c,RECRUIT)||enabled(c,HALL)||enabled(c,REALM)||enabled(c,TRIAL)||enabled(c,TASK)||enabled(c,WEALTH)||enabled(c,DUEL);}
+    static String taskName(String key){return COIN.equals(key)?"铜币招财":RANK.equals(key)?"排行榜":RECRUIT.equals(key)?"免费招募":HALL.equals(key)?"任务集合所":REALM.equals(key)?"秘境挑战":TRIAL.equals(key)?"生存挑战":DUEL.equals(key)?"决斗场":WEALTH.equals(key)?"丰饶之间":"小队突袭";}
     static String taskSummary(String key){
-        return RECRUIT.equals(key)?"仅点普通招募按钮内的免费，不限抽数":HALL.equals(key)?"先领奖再派遣，普通最多 3 个，超影只用免费换组":REALM.equals(key)?"三人准备后出战 1 局，近身优先放技能，只领免费翻牌奖励":TRIAL.equals(key)?"有次数先重置，再用扫荡券一键扫荡":DUEL.equals(key)?DUEL_NOTE:WEALTH.equals(key)?"挑战 1 次，自动连点技能和普攻":"按剩余次数完成，最多 2 次";
+        return COIN.equals(key)?"仅点免费一次，最多两次，不花金币":RANK.equals(key)?"给本服个人战力榜第一名点赞后关闭":RECRUIT.equals(key)?"仅点普通招募按钮内的免费，不限抽数":HALL.equals(key)?"先领奖再派遣，普通最多 3 个，超影只用免费换组":REALM.equals(key)?"三人准备后出战 1 局，近身优先放技能，只领免费翻牌奖励":TRIAL.equals(key)?"有次数先重置，再用扫荡券一键扫荡":DUEL.equals(key)?DUEL_NOTE:WEALTH.equals(key)?"挑战 1 次，自动连点技能和普攻":"按剩余次数完成，最多 2 次";
     }
     static java.util.ArrayList<String> selected(Context c){
         java.util.ArrayList<String> keys=new java.util.ArrayList<>();
-        for(String key:new String[]{TASK,WEALTH,HALL,REALM,TRIAL,RECRUIT,DUEL})if(enabled(c,key))keys.add(key);
+        for(String key:new String[]{TASK,WEALTH,HALL,RANK,COIN,REALM,TRIAL,RECRUIT,DUEL})if(enabled(c,key))keys.add(key);
         return keys;
     }
     static String summary(java.util.List<String> keys){
@@ -130,7 +130,7 @@ final class Ui {
 
     /** The activity and game overlay share the same independent task selectors. */
     static final class Options extends LinearLayout {
-        private final String[] keys={TASK,WEALTH,HALL,REALM,TRIAL,RECRUIT,DUEL};
+        private final String[] keys={TASK,WEALTH,HALL,RANK,COIN,REALM,TRIAL,RECRUIT,DUEL};
         private final CheckBox[] checks=new CheckBox[keys.length];
         private final LinearLayout[] tasks=new LinearLayout[keys.length];
         Options(Context c,boolean compact,Runnable onChange,Consumer<String> onSettings){
@@ -162,7 +162,7 @@ final class Ui {
             settings.setGravity(Gravity.CENTER);
             button(settings,0xfffcece4,10);
             settings.setOnClickListener(v->onSettings.accept(key));
-            if(!RECRUIT.equals(key)&&!HALL.equals(key)&&!REALM.equals(key)&&!TRIAL.equals(key))add(row,settings,compact?52:66,compact?34:38,0);
+            if(!COIN.equals(key)&&!RANK.equals(key)&&!RECRUIT.equals(key)&&!HALL.equals(key)&&!REALM.equals(key)&&!TRIAL.equals(key))add(row,settings,compact?52:66,compact?34:38,0);
             add(this,row,M,W,0);
         }
         void refresh(){

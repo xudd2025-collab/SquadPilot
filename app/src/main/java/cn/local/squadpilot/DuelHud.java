@@ -24,7 +24,7 @@ final class DuelHud {
         // Steering only. When exactly one ring is missing this is a
         // partial arc of that ring, never an attack position.
         final Point partialRing;
-        final boolean damage,burst;
+        final boolean damage,burst,redFlare,highDigits;
         final float light,air;
         final int reserve,trailX,enemyFlash;
         final Effect effect;
@@ -50,6 +50,16 @@ final class DuelHud {
             this(summon,scroll,damage,burst,light,air,reserve,trailX,enemyFlash,effect,null);
         }
         Cues(Point summon,Point scroll,boolean damage,boolean burst,float light,float air,int reserve,int trailX,int enemyFlash,Effect effect,Point partialRing){
+            this(summon,scroll,damage,burst,light,air,reserve,trailX,enemyFlash,effect,partialRing,false);
+        }
+        Cues(Point summon,Point scroll,boolean damage,boolean burst,float light,float air,int reserve,int trailX,
+                int enemyFlash,Effect effect,Point partialRing,boolean redFlare){
+            this(summon,scroll,damage,burst,light,air,reserve,trailX,enemyFlash,effect,partialRing,redFlare,false);
+        }
+        Cues(Point summon,Point scroll,boolean damage,boolean burst,float light,float air,int reserve,int trailX,
+                int enemyFlash,Effect effect,Point partialRing,boolean redFlare,boolean highDigits){
+            this.highDigits=highDigits;
+            this.redFlare=redFlare;
             this.partialRing=partialRing;
             this.effect=effect;
             this.enemyFlash=enemyFlash;
@@ -89,6 +99,10 @@ final class DuelHud {
         this.combo=combo;this.buttonScale=buttonScale;
         this.practiceFace=practiceFace;this.leftFace=leftFace;this.rightFace=rightFace;
     }
+    DuelHud withoutEnemy(){
+        return new DuelHud(punch,stick,substitute,skills,self,null,leftHp,rightHp,scale,false,
+                leftCharges,rightCharges,combo,buttonScale,practiceFace,leftFace,rightFace,cues,DuelPose.State.UNKNOWN);
+    }
     boolean support(Point key,boolean summon){
         if(key==null||key!=(summon?cues.summon:cues.scroll))return false;
         float up=(punch.y-key.y)/buttonScale;
@@ -121,18 +135,26 @@ final class DuelHud {
         private int width,height,age;
         private byte[] mask;
         private Point punch,stick,previousSelf,previousEnemy;
+        // Used solely for color sampling. Never supply this to a targeting path.
+        private Point flareOrigin,damageOrigin;
+        private int hiddenFrames;
+        private int obscured;
         private Point[] keys;
         DuelHud inspectFrame(int[] p,int w,int h){
             return inspectFrame(p,w,h,false);
         }
         DuelHud inspectFrame(int[] p,int w,int h,boolean practice){
             if(p==null||w<=h||h<300||w>p.length/h)return null;
-            if(w!=width||h!=height)previousSelf=previousEnemy=null;
+            if(w!=width||h!=height)previousSelf=previousEnemy=flareOrigin=damageOrigin=null;
             if(w!=width||h!=height||age>=6)reset();
             width=w;height=h;
             DuelHud hud=new Reader(p,w,h).read(this,practice);
             previousSelf=hud==null?null:hud.self;
             previousEnemy=hud==null?null:hud.enemy;
+            if(previousSelf!=null){flareOrigin=previousSelf;obscured=0;}
+            else if(hud==null||++obscured>=3)flareOrigin=null;
+            if(previousSelf!=null){damageOrigin=previousSelf;hiddenFrames=0;}
+            else if(hud==null||++hiddenFrames>=10)damageOrigin=null;
             if(hud==null)reset();
             return hud;
         }
@@ -622,11 +644,12 @@ final class DuelHud {
         }
         // Incoming damage has red outlined digits above the blue circle.
         // Require several thin, separated strokes on multiple nearby rows.
-        boolean damage(Point actor,float s){
+        boolean damage(Point actor,float s,boolean high){
             if(actor==null)return false;
             int d=Math.max(2,Math.round(4*s)),rows=0;
             int left=Math.max(d,actor.x-Math.round(177*s)),right=Math.min(w-d,actor.x+Math.round(177*s));
-            for(int y=Math.max(h/5,actor.y-Math.round(270*s));y<actor.y-67*s;y+=d){
+            int top=high?Math.max(h/8,actor.y-Math.round(400*s)):Math.max(h/5,actor.y-Math.round(270*s));
+            for(int y=top;y<actor.y-(high?235:67)*s;y+=d){
                 int segments=0,first=-1,last=0;
                 for(int x=left;x<right;x++){
                     int n=y*w+x,c=p[n];
@@ -714,6 +737,25 @@ final class DuelHud {
         }
         // A broad flash or fire trail at body height is a warning only.
         // Combat checks for self attacks, movement and recent hits as well.
+        // Deep red skill auras are missed by the white/orange flash detector.
+        // Sample above the ring, excluding the right-side keys and narrow digits.
+        boolean redFlare(Point actor,float s){
+            if(actor==null)return false;
+            int columns=0;
+            for(int x=-120;x<=120;x+=12){
+                int u=actor.x+Math.round(x*s);
+                if(u<0||u>=w||u>=punch.x-80*size)continue;
+                int redPixels=0;
+                for(int y=30;y<=192;y+=6){
+                    int v=actor.y-Math.round(y*s);
+                    if(v<0)break;
+                    int c=p[v*w+u],r=red(c);
+                    if(r>=155&&r-green(c)>=100&&r-blue(c)>=80)redPixels++;
+                }
+                if(redPixels>=8&&++columns>=6)return true;
+            }
+            return false;
+        }
         int flashColumns(Point actor,float s){
             if(actor==null)return 0;
             int columns=0;
@@ -809,7 +851,7 @@ final class DuelHud {
             }
             Point stick=stick(tracker.stick),sub=null,wood=null;
             if(stick==null&&tracker.stick!=null)stick=stick(null);
-            if(stick==null&&practice)stick=paleStick();
+            if(stick==null)stick=paleStick();
             ArrayList<Point> skills=new ArrayList<>();
             if(keys.size()<3&&!practice)return null;
             tracker.punch=punch;tracker.stick=stick;
@@ -874,8 +916,9 @@ final class DuelHud {
                     ||scroll.y-summon.y<83*size||scroll.y-summon.y>117*size))scroll=null;
             float air=self==null?0:(float)DuelPose.score(DuelPose.selfFeatures(p,w,h,s,self),DuelSelfWeights.AIR);
             int stock=practice||wood==null?-1:reserve(wood,(punch.x-wood.x)/233f);
-            Cues cues=new Cues(summon,scroll,damage(actor,s),flash>=7,Math.min(1f,flash/12f),air,stock,
-                    trail(self,enemy,s),flashColumns(enemy,s),effect(self,enemy!=null?enemy:tracker.previousEnemy,s),partial);
+            Cues cues=new Cues(summon,scroll,damage(actor,s,false),flash>=7,Math.min(1f,flash/12f),air,stock,
+                    trail(self,enemy,s),flashColumns(enemy,s),effect(self,enemy!=null?enemy:tracker.previousEnemy,s),partial,redFlare(self!=null?self:tracker.flareOrigin,s),
+                    damage(self!=null?self:tracker.damageOrigin,s,true));
             boolean wide=prone(enemy,self,s);
             return new DuelHud(punch,stick,sub,skills.toArray(new Point[0]),
                     self,enemy,left,right,s,wide,charges(-1,s,practice),charges(1,s,practice),digits,size,

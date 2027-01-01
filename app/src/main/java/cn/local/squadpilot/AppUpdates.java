@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider;
 import cn.local.squadpilot.UpdateTransfer.Asset;
 import org.json.*;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.*;
@@ -24,9 +25,10 @@ final class AppUpdates {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private boolean active,busy,manual,permission;
     private volatile boolean cancelled;
-    private AlertDialog dialog;
+    private Dialog dialog;
+    private Release pending;
     private File ready;
-    private record Release(String version,Asset apk,Asset gzip){}
+    private record Release(String version,Asset apk,Asset gzip,String notes){}
 
     @SuppressWarnings("deprecation")
     AppUpdates(Activity app,TextView button){
@@ -58,10 +60,26 @@ final class AppUpdates {
         if(dialog!=null)dialog.dismiss();
     }
     private void toast(String message){Toast.makeText(app,message,Toast.LENGTH_LONG).show();}
-    private void show(AlertDialog d){
+    private void show(Dialog d){
         dialog=d;
-        d.setOnDismissListener(ignored->{if(dialog==d)dialog=null;});
+        d.setOnDismissListener(ignored->{
+            if(dialog!=d)return;
+            dialog=null;
+            if(pending!=null){
+                Release release=pending;
+                pending=null;
+                checked(release);
+            }
+        });
         d.show();
+    }
+    void showCurrent(){
+        if(dialog!=null)return;
+        StringBuilder notes=new StringBuilder();
+        try(var reader=new BufferedReader(new InputStreamReader(app.getAssets().open("release.md"),StandardCharsets.UTF_8))){
+            for(String line;(line=reader.readLine())!=null;)notes.append(line).append('\n');
+        }catch(IOException ignored){}
+        show(UpdateDialog.create(app,current,current,notes.toString(),"",null));
     }
     void check(boolean byUser){
         if(dialog!=null)return;
@@ -101,7 +119,7 @@ final class AppUpdates {
         }
         if(apk==null)throw new IOException();
         if(gzip!=null&&(gzip.size()>=apk.size()||gzip.digest().isEmpty()||apk.digest().isEmpty()))gzip=null;
-        return new Release(version,apk,gzip);
+        return new Release(version,apk,gzip,json.optString("body",""));
     }
     private void checked(Release release){
         busy=false;
@@ -110,12 +128,10 @@ final class AppUpdates {
         if(!active)return;
         if(release==null){if(manual)toast("检查更新失败，请检查网络后重试");return;}
         if(!UpdateVersion.newer(release.version,current)){if(manual)toast("已是最新版本 "+current);return;}
-        String size=String.format(Locale.CHINA,"完整安装包 %.1f MB",release.apk.size()/1048576.0);
-        if(release.gzip!=null)size+=String.format(Locale.CHINA,"，压缩包 %.1f MB",release.gzip.size()/1048576.0);
-        show(new AlertDialog.Builder(app).setTitle("发现新版本 "+release.version)
-            .setMessage("当前版本 "+current+"\n"+size+"。将优先尝试增量更新，校验通过后由系统确认安装。")
-            .setNegativeButton("取消",null)
-            .setPositiveButton("现在更新",(d,w)->download(release)).create());
+        if(dialog!=null){pending=release;return;}
+        String size=String.format(Locale.CHINA,"完整包 %.1f MB",release.apk.size()/1048576.0);
+        if(release.gzip!=null)size+=String.format(Locale.CHINA,"  ·  压缩包 %.1f MB",release.gzip.size()/1048576.0);
+        show(UpdateDialog.create(app,current,release.version,release.notes,size,()->download(release)));
     }
     private void progress(AlertDialog dialog,Release release,int bytes,int size,int rate){
         boolean packed=release.gzip!=null&&size==release.gzip.size();

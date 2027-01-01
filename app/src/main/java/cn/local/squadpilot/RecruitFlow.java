@@ -1,9 +1,10 @@
 package cn.local.squadpilot;
 
 final class RecruitFlow {
-    enum Action { CONFIRM, CLOSE, DONE, HOME, SCROLL, TAB, FREE, UNAVAILABLE, UNKNOWN;
-        int tapX(int w){return w*(this==CONFIRM?498:this==CLOSE?1346:this==FREE?942:this==HOME?1330:136)/1440;}
-        int tapY(int h){return h*(this==CONFIRM?517:this==CLOSE?30:this==FREE?534:this==HOME?141:630)/663;}
+    enum Action { CONFIRM, CLOSE, DONE, HOME, SCROLL, TAB, FREE, FREE_PAIR, UNAVAILABLE, UNKNOWN;
+        boolean draw(){return this==FREE||this==FREE_PAIR;}
+        int tapX(int w){return w*(this==CONFIRM?498:this==CLOSE?1346:this==FREE_PAIR?1078:this==FREE?942:this==HOME?1330:136)/1440;}
+        int tapY(int h){return h*(this==CONFIRM?517:this==CLOSE?30:draw()?534:this==HOME?141:630)/663;}
     }
     // Bright/dark samples of label strokes on a 1440 x 663 reference frame.
     // Ignore intermediate tones and background pixels.
@@ -138,19 +139,27 @@ final class RecruitFlow {
         if(!orange(1346,30)||!orange(1327,14)||!orange(1366,15))return Action.UNKNOWN;
         if(!near(TAB,92,617))return Action.SCROLL;
         if((pixel(135,606)&255)<110)return Action.TAB;
-        // Require the first button's two gold tips. Never scan below its label.
-        if(!gold(865,535)||!gold(1022,535))return Action.UNKNOWN;
-        for(int x=870;x<=926;x++)for(int y=504;y<=509;y++)
-            if(matches(FREE,x,y,15))return Action.FREE;
+        // The two-button layout shifts the first button right by 135px.
+        // Keep the layout in the action so a layout change resets confirmation.
+        boolean three=tips(855)&&tips(1043);
+        boolean two=tips(990)&&tips(1203);
+        if(three==two)return Action.UNKNOWN;
+        int left=two?990:855;
+        for(int x=left+9;x<=left+71;x++)for(int y=504;y<=509;y++)
+            if(matches(FREE,x,y,15))return two?Action.FREE_PAIR:Action.FREE;
         return Action.UNAVAILABLE;
+    }
+    private boolean tips(int left){
+        return (gold(left+6,535)||gold(left+9,535))
+                &&(gold(left+171,535)||gold(left+174,535));
     }
 
     static final class State {
         private Action previous, sent;
         // Once a draw has been sent, never issue another draw on a delayed frame.
         Action next(Action seen){
-            if(sent==Action.FREE)return seen==Action.CONFIRM?seen:Action.UNKNOWN;
-            if(sent==Action.CONFIRM)return seen==Action.FREE||seen==Action.UNAVAILABLE
+            if(sent!=null&&sent.draw())return seen==Action.CONFIRM?seen:Action.UNKNOWN;
+            if(sent==Action.CONFIRM)return seen.draw()||seen==Action.UNAVAILABLE
                     ?Action.CLOSE:Action.UNKNOWN;
             if(sent==Action.CLOSE)return seen==Action.HOME?Action.DONE:Action.UNKNOWN;
             return seen==Action.UNAVAILABLE?Action.CLOSE:seen;
@@ -158,7 +167,7 @@ final class RecruitFlow {
         void sent(Action a){sent=a;previous=null;repeats=0;}
         private int repeats,scrolls;
         String status(){
-            if(sent==Action.FREE)return "等待招募结果，核对确定按钮";
+            if(sent!=null&&sent.draw())return "等待招募结果，核对确定按钮";
             if(sent==Action.CONFIRM)return "核对招募页关闭按钮";
             if(sent==Action.CLOSE)return "确认已返回主城";
             return "核对普通招募和免费按钮";

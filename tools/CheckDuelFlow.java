@@ -111,7 +111,7 @@ public final class CheckDuelFlow {
         missing.decide(11000,near,1320);
         var hidden=new DuelHud(down.punch,down.stick,down.substitute,down.skills,null,down.enemy,190,190,1,true);
         require(missing.decide(11300,hidden,1320).action==DuelCombat.Action.RETREAT,"recent self marker");
-        require(missing.decide(11700,hidden,1320).action==DuelCombat.Action.WAIT,"expire self marker");
+        require(missing.decide(11700,hidden,1320).keepMoving(),"maintain protected retreat at 11700");
         var retreat=ai.decide(11800,down,1320);
         require(retreat.action==DuelCombat.Action.RETREAT&&retreat.end.x<retreat.at.x,"knockdown");
         require(retreat.keepMoving()&&retreat.duration<=100,"observe distance during retreat");
@@ -119,12 +119,12 @@ public final class CheckDuelFlow {
         var continued=ai.decide(12300,near,1320);
         require(continued.keepMoving()&&continued.at==retreat.at,"same stick while still close");
         ai.completed(12300+continued.duration,continued);
-        require(ai.decide(12420,far,1320).action==DuelCombat.Action.WAIT,"release on separation");
+        require(ai.decide(12420,far,1320).keepMoving(),"maintain protected retreat at 12420");
         var correction=ai.decide(12600,down,1320);
-        require(correction.action==DuelCombat.Action.RETREAT&&correction.keepMoving(),"close again after release");
+        require(correction.action==DuelCombat.Action.RETREAT&&correction.keepMoving(),"steer away as opponent closes");
         ai.completed(12600+correction.duration,correction);
-        require(ai.decide(13100,down,1320).action==DuelCombat.Action.WAIT,"correction time limit");
-        require(ai.decide(13200,near,1320).action==DuelCombat.Action.WAIT,"protection ended too early");
+        require(ai.decide(13100,down,1320).keepMoving(),"maintain protected retreat at 13100");
+        require(ai.decide(13200,near,1320).keepMoving(),"maintain protected retreat at 13200");
         var resume=ai.decide(13500,near,1320);
         require(resume.action==DuelCombat.Action.TURN&&resume.end.x>resume.at.x,"face opponent after retreat");
         ai.completed(13500+resume.duration,resume);

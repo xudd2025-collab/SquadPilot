@@ -11,8 +11,8 @@ android {
         applicationId 'cn.local.squadpilot'
         minSdk 26
         targetSdk 35
-        versionCode 50
-        versionName '0.0.5'
+        versionCode 60
+        versionName '0.0.6'
     }
     buildTypes {
         pilot {
@@ -33,6 +33,17 @@ dependencies {
     implementation 'androidx.core:core:1.9.0'
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
 }
+
+// Ship the same release notes that are published on GitHub.
+def notesFile = rootProject.file("docs/v${android.defaultConfig.versionName}.md")
+def notesDir = layout.buildDirectory.dir('generated/releaseNotes')
+def prepareNotes = tasks.register('prepareReleaseNotes', Sync) {
+    inputs.file(notesFile)
+    from(notesFile) { rename { 'release.md' } }
+    into(notesDir)
+}
+android.sourceSets.main.assets.srcDir(notesDir)
+tasks.named('preBuild').configure { dependsOn prepareNotes }
 
 // Keep the original signed APK for older clients. Compression happens after signing.
 def releaseName = "SquadPilot-${android.defaultConfig.versionName}.apk"

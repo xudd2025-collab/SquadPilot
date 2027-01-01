@@ -15,6 +15,8 @@ class CheckRecruit {
             g.drawImage(source,0,0,w,h,null);
             g.dispose();
             var a=new RecruitFlow(b.getRGB(0,0,w,h,null,0,w),w,h).inspect();
+            if(a==FREE_PAIR && (a.tapX(w)<w*.72||a.tapX(w)>w*.77||
+                    a.tapY(h)<h*.78||a.tapY(h)>h*.83))throw new AssertionError("off pair");
             if(a==FREE && (a.tapX(w)<w*.61||a.tapX(w)>w*.70||
                     a.tapY(h)<h*.78||a.tapY(h)>h*.83))throw new AssertionError("off button");
             if(a!=expected){failures++;System.out.println(name+" "+w+" "+a);}
@@ -24,6 +26,17 @@ class CheckRecruit {
         return ImageIO.read(new File(".local/recruit/"+name+".png"));
     }
     public static void main(String[] args)throws Exception{
+        var pair=read("hundred");
+        check(pair,FREE_PAIR,"free 100");
+        var cover=pair.createGraphics();
+        cover.fillRect(1830,920,104,80);
+        cover.dispose();
+        check(pair,UNAVAILABLE,"pair without free");
+        var shift=new RecruitFlow.State();
+        if(shift.stable(FREE)||shift.stable(FREE_PAIR)||!shift.stable(FREE_PAIR))throw new AssertionError();
+        shift.sent(FREE_PAIR);
+        if(shift.next(FREE)!=UNKNOWN||shift.next(FREE_PAIR)!=UNKNOWN||shift.next(CONFIRM)!=CONFIRM)
+            throw new AssertionError();
         check(read("rewards"),CONFIRM,"reward dialog");
         var missing=read("rewards");
         var paint=missing.createGraphics();
@@ -58,6 +71,6 @@ class CheckRecruit {
         if(state.stable(FREE)||state.stable(UNKNOWN)||state.stable(FREE)||!state.stable(FREE))
             throw new AssertionError("unstable frame");
         if(failures>0)throw new AssertionError(failures);
-        System.out.println("48 recruitment checks passed");
+        System.out.println("56 recruitment checks passed");
     }
 }

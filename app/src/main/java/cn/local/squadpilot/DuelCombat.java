@@ -11,6 +11,7 @@ final class DuelCombat {
         final int duration;
         private final boolean continuous;
         final Command follow;
+        Point aimFrom,aimTo;
         Command(Action action,Point at,Point end,int duration){
             this(action,at,end,duration,null);
         }
@@ -41,7 +42,7 @@ final class DuelCombat {
     private final boolean practice;
     final DuelPolicy policy;
     private final DuelRisk forecast=new DuelRisk();
-    private final DuelLaunch ownLaunch=new DuelLaunch();
+    private final DuelState state=new DuelState();
     private DuelPolicy.Evaluation evaluation,afterStep;
     private float risk;
     private long scrollAt=-30000,summonAt=-30000,escapeUntil,threatUntil,enemySubUntil;
@@ -64,9 +65,9 @@ final class DuelCombat {
         return walking;
     }
 
-    private int protectionStep,lowFrames;
+    private int protectionStep;
     private Command guardMove;
-    private long guardRunStart,guardRunUntil,guardSeenAt,guardMovedAt;
+    private long guardRunStart=-1,guardSeenAt=-5000,guardSampleAt;
     private float guardInitialGap;
     private int guardLane,guardInside;
     private boolean guardTurning;
@@ -144,13 +145,14 @@ final class DuelCombat {
     private long redAt=-5000;
     private int redHp;
     String trace(){
-        String s="risk="+Math.round(risk*100)+" link="+Math.round(link*100)+" side="+side
+        String s="ownVisual="+state.ownVisual+" selfState="+state.self+" enemyHigh="+state.high(lastSeen)+" risk="+Math.round(risk*100)+" link="+Math.round(link*100)+" side="+side
                 +" rangedMs="+ranged.remaining(lastSeen)+" rushMs="+rushClock.remaining(lastSeen)+" cast="+castReason+" guardStep="+protectionStep+" warning="+warningSource+" trail="+trailX+" chain="+(lastSeen<chainLiveUntil)+" stock="+(practice?"practice":Integer.toString(summonsLeft()));
         if(enemySubReadyAt>0)s+=" enemySubMs="+Math.max(0,enemySubReadyAt-lastSeen);
         if(evaluation==null||evaluation.best<0)return s;
         return s+" choice="+evaluation.best+" value="+Math.round(evaluation.values[evaluation.best]*100);
     }
     String retreatNote(long now){
+        if(state.self==DuelState.Self.HIT)return "我方受击 · 拉开距离";
         if(walking!=null&&timedExit)return "对手替身计时到 · 撤离";
         if(walking!=null)return rising?"起身保护 · 持续走位":"预判闪避 · 持续走位";
         if(now==dodgeAt)return warningSource.equals("timed")?"预判技能 · 侧移":warningSource.equals("onset")?"对手起手 · 侧移":"技能来袭 · 侧移";
@@ -188,7 +190,7 @@ final class DuelCombat {
     }
     private long counter,moveAt=-5000,selfAt=-5000,chaseAt=-5000,stickAt=-5000;
     private long steeredAt=-5000,airCorrectionAt=-5000;
-    private long searchStart=-1,airUntil,comboAt=-5000;
+    private long searchStart=-1,comboAt=-5000;
     private long comboLossAt=-5000,comboUntil;
     private int comboBaseline;
     // A summon can land seconds after the gesture. Slower captures can
@@ -220,9 +222,11 @@ final class DuelCombat {
     private boolean downLatched;
     private long lastLoss=-5000,chainLiveUntil,guardStarted=-5000;
     private String waitNote;
-    String waitNote(){return waitNote;}
-    private int searchHeading;
+    String waitNote(){return state.self==DuelState.Self.HIT?"我方受击 · 等待恢复":waitNote;}
+    private int searchHeading,searchOriginX;
+    private boolean searchBlocked;
     private boolean searchPaused;
+    private long pausedAt;
     DuelCombat(){this(false);}
     DuelCombat(boolean practice){this(practice,new DuelPolicy());}
     DuelCombat(boolean practice,DuelPolicy policy){
@@ -243,14 +247,9 @@ final class DuelCombat {
         }
         if(sent.action==Action.PUNCH||sent.action==Action.HOLD||sent.action==Action.SKILL||
                 sent.action==Action.SCROLL||sent.action==Action.SUMMON)pressureAt=now;
-        if(sent==guardMove){
-            if(guardRunUntil==0){
-                protectionStep++;
-                guardRunStart=now-sent.duration;
-                guardRunUntil=guardRunStart+(protectionStep==1?850:440);
-            }
-            guardMovedAt=now;
-            if(!sent.keepMoving())stopGuardMove();
+        if(sent==guardMove&&guardRunStart<0){
+            protectionStep++;
+            guardRunStart=now-sent.duration;
         }
         if(sent.action!=Action.HOLD)lift();
         stepAt=-5000;
@@ -302,6 +301,7 @@ final class DuelCombat {
                     counterDamageAt=-5000;
                 }else retrySlot=-1;
                 if(counterPending(now)){escapeUntil=threatUntil=0;orient=false;}
+                state.cast(now,sent.at);
                 attackAt=skillAt=usedAt[skillSlot(sent.at)]=now;
             }
             case SCROLL -> attackAt=skillAt=scrollAt=now;
@@ -321,7 +321,8 @@ final class DuelCombat {
             }
             case SEARCH -> {
                 if(searchStart<0){
-                    searchPaused=false;
+                    searchPaused=searchBlocked=false;
+                    searchOriginX=lastSelf==null?-1:lastSelf.x;
                     searchStart=now-sent.duration;
                     searchHeading=Integer.signum(sent.end.x-sent.at.x);
                 }
@@ -331,7 +332,7 @@ final class DuelCombat {
                 retrySlot=-1;repeatedCounter=false;
                 lastSub=now;readyFrames=0;hurtUntil=0;priorHp=0;
                 escapeUntil=now+1100;attackAt=enemyAt=-5000;
-                policy.cancel();ownLaunch.reset();lastAir=-5000;lastRing=null;
+                policy.cancel();state.clearCast();state.resetSelf();lastAir=-5000;lastRing=null;
                 facing=0;orient=true;opener=hitAt=-5000;lastSelf=lastEnemy=null;
             }
             default -> {}
@@ -393,7 +394,8 @@ final class DuelCombat {
     private int arenaWidth,idleFrames;
     private long overlapAt=-5000;
     private boolean canSidestep,sidestepped;
-    private long retreatAt=-5000;
+    private long retreatAt=-5000,missingSince=-1;
+    private int recoveryPass;
     // Fallback movement and learned evasions share a budget. Actual incoming
     // effects, recovery and substitution protection use their own timers.
     private boolean mayEvade(long now){return now-retreatAt>=1750;}
@@ -404,46 +406,45 @@ final class DuelCombat {
         return self.x<arenaWidth*.29f?1:self.x>arenaWidth*.71f?-1:0;
     }
     private void stopGuardMove(){
-        guardMove=null;guardRunUntil=0;guardInside=0;guardTurning=false;
+        guardMove=null;guardRunStart=-1;guardSeenAt=-5000;guardLane=0;guardInside=0;guardTurning=false;
     }
-    // One continuous push, with one shorter retry if the opponent closes again.
-    // Use relative ring positions: the camera can follow either fighter.
+    // Keep one pointer down through protection. Refresh its direction on each capture.
     private Command separate(long now,DuelHud hud,boolean joystick,boolean paired,boolean down){
-        waitNote="对手保护 · 松开摇杆";
-        int remaining=(int)(avoidUntil-now);
-        if(!joystick||remaining<100)return WAIT;
-        boolean running=guardRunUntil>0;
-        if(running){
-            if(origin==null||now>=guardRunUntil)return WAIT;
-            if(!paired)return now-guardSeenAt<=210?guardMove:WAIT;
-        }else if(protectionStep>=2||protectionStep>0&&(!paired||now-guardMovedAt<160))return WAIT;
-
+        waitNote="对手保护 · 定位摇杆";
+        if(!joystick)return WAIT;
+        boolean running=guardRunStart>=0&&origin!=null;
         Point base=origin!=null?origin:stableStick;
         Point me=hud.self!=null?hud.self:now-selfAt<=420?lastSelf:null;
-        if(!paired&&now<enemySubUntil){
-            // The side is unknown during a substitution. Never hold a blind push.
-            if(remaining<145)return WAIT;
-            Point actor=me!=null?me:hud.enemy;
-            int lane=actor==null||actor.y>=base.y?-1:1;
-            return guardMove=move(Action.RETREAT,hud,0,lane,Math.min(300,remaining));
-        }
         Point foe=hud.enemy!=null?hud.enemy:down&&now-enemyAt<=360?lastEnemy:null;
-        if(me==null||foe==null||hud.self==null&&hud.enemy==null)return WAIT;
+        if(!paired){
+            if(running&&now-guardSeenAt<=300)return guardMove;
+            // After a teleport or prolonged occlusion the old horizontal
+            // direction may point at the opponent. Stay off their lane.
+            if(now<enemySubUntil||me==null||foe==null||hud.self==null&&hud.enemy==null){
+                Point actor=me!=null?me:hud.enemy;
+                if(guardLane==0)guardLane=actor==null||actor.y>=base.y?-1:1;
+                if(hud.self!=null&&guardLane*(hud.self.y-base.y)>76*hud.scale)guardLane=-guardLane;
+                return guardMove=move(Action.RETREAT,hud,0,guardLane,CONTINUOUS);
+            }
+        }
         float dx=(foe.x-me.x)/hud.scale,dy=(foe.y-me.y)/hud.scale;
         float gap=Math.abs(dx),offset=Math.abs(dy);
-        if(gap>=(running?405:315)||gap>=275&&offset>=115||offset>=155&&gap>=210)return WAIT;
-
         float lane=(me.y-base.y)/hud.scale;
-        if(!running){
-            guardInitialGap=gap;
+        if(!running||guardSeenAt<0){
+            guardInitialGap=gap;guardSampleAt=now;
             guardLane=Math.abs(dy)>15?(dy>0?-1:1):lane>=0?-1:1;
         }
         guardSeenAt=now;
         int away=dx==0?-heading:dx>0?-1:1;
-        int inside=inward(me);
+        int inside=me.x<arenaWidth*.325f?1:me.x>arenaWidth*.675f?-1:0;
+        if(guardInside!=0&&inside==0&&gap>180){
+            guardInside=0;guardTurning=false;
+        }
         // Try to back up first. A position near the edge alone does not
         // establish a wall. Switch lanes only when the gap fails to grow.
-        boolean stalled=running&&now-guardRunStart>=240&&gap<guardInitialGap+45;
+        boolean sample=running&&now-guardSampleAt>=240;
+        boolean stalled=sample&&gap<guardInitialGap+45;
+        if(sample){guardInitialGap=gap;guardSampleAt=now;}
         // Keep the chosen wall through camera jitter until this push ends.
         if(guardInside==0&&inside*away<0&&(stalled||me.x<arenaWidth*.20f||me.x>arenaWidth*.80f))
             guardInside=inside;
@@ -451,10 +452,11 @@ final class DuelCombat {
             if(away==guardInside||offset>=80&&gap<275)guardTurning=true;
             else if(!guardTurning&&guardLane*lane>70&&offset<80)guardLane=-guardLane;
             // If the opponent follows into the new lane, stop closing on them.
-            away=guardTurning&&(offset>=55||dx*guardInside<=0)?guardInside:0;
+            away=guardTurning&&(offset>=55&&gap<275||dx*guardInside<=0)?guardInside:0;
+            if(away==0&&guardLane*lane>78)guardLane=-guardLane;
         }
         double y=guardLane*(away==0?1:offset>=80?.25:.65);
-        return guardMove=move(Action.RETREAT,hud,away,y,paired?CONTINUOUS:Math.min(305,remaining));
+        return guardMove=move(Action.RETREAT,hud,away,y,CONTINUOUS);
     }
     private Command evade(DuelHud hud,boolean joystick,float dx,float dy){
         if(!joystick||Math.abs(dx)>355||Math.abs(dy)>115)return WAIT;
@@ -595,6 +597,11 @@ final class DuelCombat {
         float dy=(hud.enemy.y-hud.self.y)/hud.scale;
         float gap=Math.abs(dx),lane=Math.abs(dy);
         if(gap>690||lane>130)return null;
+        // On a second measured pair, a closing vertical gap can be bridged
+        // by a short diagonal stroke. Never queue a punch from an arc alone.
+        boolean converging=now-selfAt<=420&&selfAt==enemyAt&&airCorrectionAt>=selfAt
+                &&now-airCorrectionAt<=430&&dx*lastDx>0&&dy*lastDy>0
+                &&Math.abs(lastDy)-lane>=16&&gap>=110&&gap<=200&&lane>40&&lane<=66;
         if(gap>26)heading=dx>0?1:-1;
         lastSelf=hud.self;lastEnemy=hud.enemy;selfAt=enemyAt=now;
         lastDx=dx;lastDy=dy;
@@ -623,8 +630,9 @@ final class DuelCombat {
             }
         }
         if(!joystick)return null;
-        boolean step=gap<=225&&lane<=40;
+        boolean step=(gap<=225&&lane<=40)||converging;
         int duration=step?Math.round(Math.max(95,Math.min(165,(gap-116)/closingSpeed))):CONTINUOUS;
+        if(converging)duration=Math.max(duration,140);
         Command pursuit=move(Action.AIR_CHASE,hud,gap>105?dx:0,lane>22?dy*1.7:0,duration);
         return step?pursuit.intoPunch(hud.punch):pursuit;
     }
@@ -648,7 +656,13 @@ final class DuelCombat {
         if(now-moveAt>550)origin=null;
         arenaWidth=width;
         castReason="normal";warningSource="none";canSidestep=false;
+        boolean jump=hud!=null&&state.rejectJump(now,hud,lastEnemy,enemyAt,skillAt);
+        if(jump)hud=hud.withoutEnemy();
         Command result=choose(now,hud,width);
+        if(jump&&result.action!=Action.SUBSTITUTE&&result.action!=Action.RETREAT){
+            waitNote="复核对手位置";
+            result=WAIT;
+        }
         // Fast paths that return HOLD must also refresh the range sample.
         if(result.action==Action.HOLD&&hud.self!=null&&hud.enemy!=null){
             lastSelf=hud.self;lastEnemy=hud.enemy;selfAt=enemyAt=now;
@@ -656,7 +670,7 @@ final class DuelCombat {
             lastDy=(hud.enemy.y-hud.self.y)/hud.scale;
         }
         if(result.action==Action.WAIT&&canSidestep&&!sidestepped&&mayEvade(now)
-                &&now>=avoidUntil&&now>=airUntil&&hud.self==null&&hud.enemy!=null&&!hud.down
+                &&now>=avoidUntil&&!state.high(now)&&hud.self==null&&hud.enemy!=null&&!hud.down
                 &&now-hitAt>500&&now-attackAt>380){
             if(++idleFrames>=2){
                 Point base=origin!=null?origin:stableStick;
@@ -664,11 +678,43 @@ final class DuelCombat {
                 idleFrames=0;
             }
         }else idleFrames=0;
+        // A sidestep can leave the blue ring behind the opponent indefinitely.
+        // Reacquire with short alternating lateral taps, never a blind attack.
+        boolean missing=result.action==Action.WAIT&&canSidestep&&hud!=null&&hud.self==null
+                &&!hud.down&&!hud.cues.burst&&!hud.cues.damage&&state.self!=DuelState.Self.UNCERTAIN
+                &&now>=hurtUntil&&now>=threatUntil&&now>=escapeUntil&&now>=avoidUntil
+                &&!state.high(now)&&now>=enemySubUntil&&now-lastAir>1550&&now-attackAt>950
+                &&now-hitAt>950&&now-skillAt>1100&&now-lastSub>1300;
+        if(!missing){
+            missingSince=-1;
+            if(hud==null||hud.self!=null)recoveryPass=0;
+        }else{
+            if(missingSince<0)missingSince=now;
+            if(now-missingSince>=1250&&now-retreatAt>=2800){
+                int dir=hud.enemy!=null?(hud.enemy.x>width/2?-1:1):-heading;
+                if((recoveryPass++&1)!=0)dir=-dir;
+                result=move(Action.RETREAT,hud,dir,0,175);
+                missingSince=-1;
+            }
+        }
+        if(result.action==Action.WAIT&&hud!=null&&"观察战况".equals(waitNote)){
+            if(hud.self==null&&hud.enemy==null)waitNote="定位双方脚圈";
+            else if(hud.self==null)waitNote="定位我方脚圈";
+            else if(hud.enemy==null)waitNote="定位对手脚圈";
+            else if(hud.stick==null)waitNote="定位摇杆";
+        }
         if(result!=walking)walking=null;
         if(result!=guardMove)stopGuardMove();
         // A pause or one missing blue ring must not restart a blind sweep.
         if(hud!=null&&hud.enemy!=null)searchStart=-1;
         if(result.action!=Action.HOLD)lift();
+        if(result.action==Action.SKILL){
+            Point base=origin!=null?origin:stableStick!=null&&now-stickAt<1500?stableStick:null;
+            if(!DuelCast.prepare(now,state,hud,result,base,counterPending(now)||retrySlot>=0)){
+                waitNote="复核施法条件";
+                result=WAIT;
+            }
+        }
         if(result.end==null)origin=null;
         return result;
     }
@@ -688,7 +734,7 @@ final class DuelCombat {
     // Keep the match stock and learned profiles, never carry a previous
     // fighter's gesture, pose, cooldown estimate or damage credit across.
     private void resetFighter(long now){
-        dropped();policy.cancel();forecast.reset();ownLaunch.reset();lastAir=-5000;risk=0;
+        dropped();policy.cancel();forecast.reset();lastAir=-5000;risk=0;
         java.util.Arrays.fill(usedAt,-5000);
         lastEnemy=lastSelf=lastPunch=lastStick=stableStick=lastScroll=lastRing=null;
         previousSkills=new Point[0];
@@ -705,7 +751,7 @@ final class DuelCombat {
         scrollAt=-30000;
         comboAt=comboLossAt=stickAt=chaseAt=selfAt=moveAt=steeredAt=airCorrectionAt=-5000;
         comboUntil=0;redAt=retreatAt=-5000;sidestepped=false;idleFrames=0;
-        airUntil=avoidUntil=enemySubUntil=hurtUntil=escapeUntil=threatUntil=0;
+        state.reset();avoidUntil=enemySubUntil=hurtUntil=escapeUntil=threatUntil=0;
         protectionStep=0;
         enemySubReadyAt=exitPendingUntil=0;
         retrySlot=-1;
@@ -734,13 +780,14 @@ final class DuelCombat {
         if(hud==null){
             lastRing=null;
             retrySlot=-1;counterCast=counterDamageAt=skillDamageAt=-5000;
-            airUntil=0;lowFrames=0;
+            if(now-lastSeen>450||state.self!=DuelState.Self.AIRBORNE)state.reset();
+            else state.clearCast();
             priorEffect=DuelHud.Effect.NONE;effectEnemy=null;
             trailX=-1;redAt=lastLoss=comboLossAt=comboAt=-5000;chainLiveUntil=comboUntil=0;
             overlapAt=-5000;
             stepAt=-5000;sideStreak=0;
             policy.identify(0);opponentStreak=0;
-            forecast.reset();ownLaunch.reset();risk=0;freshDamage=false;lastScroll=null;
+            forecast.reset();risk=0;freshDamage=false;lastScroll=null;
             if(now-chargeAt>METER_WINDOW){charges=-1;meterPunch=null;}
             lastPunch=lastStick=null;priorHp=lastHp=enemyHp=readyFrames=0;counter=0;previousSkills=new Point[0];
             lastSelf=lastEnemy=stableStick=null;hitAt=attackAt=-5000;priorTarget=0;
@@ -756,7 +803,8 @@ final class DuelCombat {
         if(side!=0){
             // Full-screen practice attacks animate both portraits back into
             // position. A continuing hit sequence must not reset the stick.
-            boolean settling=practice&&hud.combo!=0&&(now<comboUntil||now-comboLossAt<=750);
+            boolean settling=practice&&(hud.combo!=0&&(now<comboUntil||now-comboLossAt<=750)
+                    ||state.self==DuelState.Self.AIRBORNE&&now-lastAir<=650);
             boolean changed=policy.identify(settling?0:practice?hud.practiceFace:side<0?hud.leftFace:hud.rightFace);
             boolean other=opponentChanged(settling?0:side<0?hud.rightFace:hud.leftFace);
             if(changed||other)resetFighter(now);
@@ -794,6 +842,9 @@ final class DuelCombat {
         risk=(float)forecast.forecast(now,hud,hp);
         int recent=priorHp==0?lastHp:Math.min(lastHp,priorHp+Math.round(hud.scale));
         boolean minorLoss=stable&&hp>0&&recent-hp>=2.5f*hud.scale&&recent-hp<90*hud.scale;
+        // Small successive hits can be below the bar threshold per capture.
+        if(stable&&hp>0&&lastHp>hp&&priorHp>=lastHp&&priorHp-hp>=2*hud.scale
+                &&priorHp-hp<12*hud.scale&&hud.cues.highDigits&&!hud.cues.redFlare&&now-skillAt>650)minorLoss=true;
         boolean spent=side!=0&&meter>=0&&charges==meter+1&&now-chargeAt<=METER_WINDOW;
         boolean live=liveCombo(now,hud,target,progress,!stable||minorLoss||spent||side==0
                 ||now<enemySubUntil||now<escapeUntil||now<hurtUntil||hp<=0);
@@ -823,7 +874,14 @@ final class DuelCombat {
         if(minorLoss||hud.cues.burst){redAt=-5000;redTick=false;}
         boolean tick=redTick&&effect==DuelHud.Effect.NONE&&(hud.enemy==null||
                 hud.self!=null&&Math.abs(hud.enemy.x-hud.self.x)>355*hud.scale&&hud.cues.trailX<0);
-        boolean warningDigits=hud.cues.damage&&!tick&&(!live||hud.cues.burst||recent-hp>1
+        // During a punch the opponent's red damage text can cover our ring.
+        // Do not spend substitution on text alone when our bar is steady.
+        boolean outgoingText=hud.self==null&&pressed!=null&&now-punchAt<650
+                &&hp>0&&lastHp>0&&hp>=lastHp&&!minorLoss&&!hud.cues.burst;
+        boolean ownVisual=state.observeCast(now,hud,!stable||spent||minorLoss||hp<=0||lastHp<=0
+                ||hp<lastHp||now<hurtUntil||now<enemySubUntil,
+                hitAt>=skillAt&&now-hitAt<=550);
+        boolean warningDigits=hud.cues.damage&&!ownVisual&&!outgoingText&&!tick&&(!live||hud.cues.burst||recent-hp>1
                 &&(now-comboLossAt>800||now-comboAt>420));
         boolean digits=warningDigits&&!freshDamage&&(!hit||hud.cues.burst);
         freshDamage=hud.cues.damage;
@@ -841,16 +899,20 @@ final class DuelCombat {
         // discarding the spurious loss of control.
         if(counterDamage&&hp>=counterHp-2*hud.scale&&now-counterCast<=1150
                 &&(lastHp>0&&hp-lastHp>=45*hud.scale||priorHp>0&&hp-priorHp>=45*hud.scale)){
-            ownLaunch.reset();lastAir=-5000;hurtUntil=threatUntil=0;
+            state.resetSelf();lastAir=-5000;hurtUntil=threatUntil=0;
             hit=true;hitAt=now;confirmed=true;
         }
-        boolean launched=ownLaunch.update(now,hud,hurt,minorLoss,hit);
+        // A one-pixel tick can sustain an established juggle, never start one.
+        boolean airTick=stable&&state.self==DuelState.Self.AIRBORNE&&hud.cues.highDigits
+                &&hp>0&&lastHp>hp&&lastHp-hp<=2*hud.scale&&hp<=priorHp;
+        boolean launched=state.observeSelf(now,hud,hurt,minorLoss||repeated,minorLoss||airTick,hit);
         if(counterDamage&&!launched)counterDamageAt=now;
         if(hurt||minorLoss||launched||hud.down)counterDamageAt=-5000;
         if(launched)lastAir=now;
         if(hit&&!launched)lastAir=-5000;
         priorHp=stable?lastHp:0;
-        if(hurt)hurtUntil=now+470;
+        if(hurt)hurtUntil=now+240;
+        if(hurt||minorLoss||now<hurtUntil)waitNote="受击 · 判断反击时机";
         boolean paired=hud.self!=null&&hud.enemy!=null;
         if(paired)sidestepped=false;
         if(!paired)trailX=-1;
@@ -869,7 +931,7 @@ final class DuelCombat {
         // a changing combo counter before overriding a prone-pose detection.
         boolean loss=stable&&target>0&&enemyHp>target&&enemyHp-target<55*hud.scale
                 &&(now-pressureAt<1700||live);
-        if(!stable||substituted||hurt||minorLoss||launched||hud.down||hud.cues.damage)
+        if(!stable||substituted||hurt||minorLoss||launched||hud.down||hud.cues.damage&&!ownVisual)
             skillDamageAt=-5000;
         else if(ordinaryPending(now)&&loss&&enemyHp-target>=2.5f*hud.scale)skillDamageAt=now;
         if(substituted||hurt||minorLoss||launched){
@@ -897,16 +959,8 @@ final class DuelCombat {
         }
         boolean chainLive=live||now<chainLiveUntil&&(!hud.down||loss&&enemyHp-target>=3*hud.scale);
         boolean down=hud.down&&!chainLive;
-        boolean wasHigh=now<airUntil;
-        boolean high=hud.pose==DuelPose.State.HIGH;
-        // Require two low silhouettes after a launch, ignoring momentary occlusion.
-        if(high){airUntil=now+900;lowFrames=0;}
-        else if(down||substituted){airUntil=0;lowFrames=0;}
-        else if(now<airUntil){
-            lowFrames=hud.pose==DuelPose.State.VISIBLE?lowFrames+1:0;
-            if(lowFrames>=2)airUntil=0;
-        }
-        high|=now<airUntil;
+        boolean wasHigh=state.high(now);
+        boolean high=state.observeEnemy(now,hud.pose,down,substituted);
         if(!down&&now>=avoidUntil)downLatched=false;
         if(down&&!downLatched||substituted){
             if(now>=avoidUntil||substituted){protectionStep=0;stopGuardMove();}
@@ -925,9 +979,9 @@ final class DuelCombat {
                 &&Math.abs(deltaX)<=220&&Math.abs(hud.enemy.y-hud.self.y)<=50*hud.scale)
             escapeUntil=now;
         boolean escaping=now<escapeUntil||now<threatUntil;
-        boolean ownEffect=chainLive||(attacking&&confirmed||now-skillAt<750||progress)&&!hurt&&!escaping;
-        if(!ownEffect&&(hud.cues.burst||warningDigits&&(escaping||risk>=.42f||hurt)))
-            threatUntil=now+760;
+        boolean ownEffect=ownVisual||chainLive||(attacking&&confirmed||now-skillAt<750||progress)&&!hurt&&!escaping;
+        if(!ownEffect&&hud.cues.burst)threatUntil=now+760;
+        else if(!ownEffect&&digits)threatUntil=Math.max(threatUntil,now+240);
         if(launched||hurt||now<avoidUntil||now<escapeUntil||now<threatUntil){hitAt=-5000;confirmed=false;}
         if(launched||minorLoss||down||now<hurtUntil||now<avoidUntil||now<enemySubUntil
                 ||now<escapeUntil||now<threatUntil||now<walkUntil&&walking!=null&&(!live||timedExit||rising)){
@@ -973,6 +1027,7 @@ final class DuelCombat {
             if(defense!=null)return defense;
         }
         if(!stable){
+            waitNote="核对战斗按键";
             // The first image cannot authorize a touch, but its paired positions
             // provide the velocity baseline for the first actionable image.
             if(hud.self!=null){lastSelf=hud.self;selfAt=now;}
@@ -1000,6 +1055,16 @@ final class DuelCombat {
             }
             return new Command(Action.SUBSTITUTE,hud.substitute,null,72,
                     high||down||now<avoidUntil||counter==null?null:counterSkill(counter));
+        }
+        // Keep substitution available during hit stun. A single ambiguous
+        // pose only suspends movement for this capture.
+        if(state.self==DuelState.Self.HIT&&now>=hurtUntil&&now>=avoidUntil){
+            waitNote="我方受击 · 等待恢复";
+            return WAIT;
+        }
+        if(state.self==DuelState.Self.UNCERTAIN){
+            waitNote="受击 · 确认姿态";
+            return WAIT;
         }
         // The opponent may have a substitute again. Check once at the deadline,
         // never on an unrelated opener seconds later. Lifting the punch is the
@@ -1090,8 +1155,8 @@ final class DuelCombat {
         }
         boolean landing=now-lastAir<=1000&&hud.self!=null&&hud.cues.air<.32f&&!hurt&&!minorLoss
                 &&now>=hurtUntil-170&&now>=escapeUntil&&now>=enemySubUntil&&now-lastSub>1150;
-        if(landing&&joystick&&now>=avoidUntil){
-            lastAir=-5000;ownLaunch.reset();
+        if(landing&&!launched&&joystick&&now>=avoidUntil){
+            lastAir=-5000;state.resetSelf();
             Point base=origin!=null?origin:stableStick;
             double away=inward(hud);
             if(away==0)away=paired?-Math.signum(deltaX):-heading;
@@ -1147,7 +1212,7 @@ final class DuelCombat {
         }
         // Intercept a measured rush before the flash/dodge and second-skill
         // branches. At rest keep the scroll until both ordinary keys are out.
-        if(free&&paired&&scroll&&now-scrollAt>8000&&now-skillAt>750&&!escaping
+        if(!ownVisual&&free&&paired&&scroll&&now-scrollAt>8000&&now-skillAt>750&&!escaping
                 &&hud.pose==DuelPose.State.VISIBLE&&!high&&!confirmed&&!chainLive&&!progress
                 &&(rushingIntoReach(now,hud,deltaX)||emptySkillFrames>=2
                     &&Math.abs(deltaX)<=165&&Math.abs(hud.enemy.y-hud.self.y)<=60*hud.scale)){
@@ -1344,6 +1409,9 @@ final class DuelCombat {
             if(paired){
                 lastDx=deltaX;lastDy=(hud.enemy.y-hud.self.y)/hud.scale;
                 lastSelf=hud.self;selfAt=now;
+                if(!juggleChase&&joystick&&Math.abs(deltaX)>300&&Math.abs(lastDy)<=54
+                        &&now>=hurtUntil&&now>=escapeUntil&&now>=threatUntil&&!minorLoss&&!hud.cues.damage
+                        &&now-steeredAt>900&&!wasHigh)return turn(hud,deltaX,0);
                 if(juggleChase&&joystick&&Math.abs(deltaX)<=640&&Math.abs(lastDy)<=115
                         &&(Math.abs(deltaX)>135||Math.abs(lastDy)>42)){
                     opener=-5000;
@@ -1448,18 +1516,27 @@ final class DuelCombat {
             if(lostRing)return approachRing(now,hud,joystick);
             // Effects, a recent hit, or a remembered airborne ring are not a
             // request to sweep the whole lane. Wait for a real reacquisition.
-            if(!joystick||!trackedSelf||now-enemyAt<310||confirmed||now-skillAt<680
-                    ||now-scrollAt<1000||now-hitAt<750||now-comboAt<550||hud.cues.burst||warningDigits)return WAIT;
+            if(!joystick||!trackedSelf||now-enemyAt<210||confirmed||now-skillAt<520
+                    ||now-scrollAt<800||now-hitAt<600||now-comboAt<420||hud.cues.burst||warningDigits)return WAIT;
             // Search in short passes. Only a measured boundary can turn a
             // blind pass back inside, and only after releasing the stick.
             canSidestep=false;
             long scan=searchStart<0?0:now-searchStart;
             int inside=inward(hud);
             int dir=searchStart<0?(inside!=0?inside:heading):searchHeading;
-            if(searchPaused&&searchStart>=0&&scan>=1500){
+            // In practice the wall can stop the ring at 30% of screen width.
+            // Require a completed push and little progress near the outer third.
+            // Latch until release so the running animation cannot undo the turn.
+            if(searchStart>=0&&!searchPaused&&scan>=450&&searchOriginX>=0
+                    &&(dir<0?hud.self.x:width-hud.self.x)<width*.325f
+                    &&Math.abs(hud.self.x-searchOriginX)<=32*hud.scale)
+                searchBlocked=true;
+            if(searchPaused&&searchStart>=0&&now-pausedAt>=300){
                 searchStart=-1;
                 if(inside!=0)dir=inside;
-            }else if(scan>=600||inside*dir<0||searchStart>=0&&searchPaused){
+                else if(searchBlocked)dir=-dir;
+            }else if(scan>=600||inside*dir<0||searchStart>=0&&(searchPaused||searchBlocked)){
+                if(!searchPaused)pausedAt=now;
                 searchPaused=true;
                 waitNote="复核对手位置";
                 return WAIT;

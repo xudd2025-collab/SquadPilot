@@ -144,7 +144,7 @@ final class DuelFlow {
                 case SUBSTITUTE -> "受击 · 替身";
                 case WAIT -> combat.waitNote();
             };
-            if(c.at==null)return waitFor(note,55);
+            if(c.at==null)return waitFor(note,20);
             return new Step(Action.COMBAT,note,c.at.x,c.at.y,0,c);
         }
         long limit=switch(stage){

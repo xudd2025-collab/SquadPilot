@@ -16,7 +16,8 @@ final class GlyphFinder {
         @Override public String toString(){return x+","+y+" "+w+"x"+h+" ("+score+"%)";}
     }
     static final class Result {
-        Hit hall;
+        Hit hall,rank;
+        boolean rankAmbiguous;
         boolean hallAmbiguous;
         Hit raid;
         boolean ambiguous;
@@ -29,11 +30,12 @@ final class GlyphFinder {
         boolean village(){return landmarks.size()>=2;}
     }
     private static final class Model {
-        final boolean hall;
+        final boolean hall,rank;
         final boolean raid,wealth,duel,trial,challenge;
         final int width,height;
         final int[] samples;
         Model(String[] columns){
+            rank="RANK".equals(columns[0]);
             hall="HALL".equals(columns[0]);
             raid="RAID".equals(columns[0]);wealth="WEALTH".equals(columns[0]);
             challenge="CHALLENGE".equals(columns[0]);trial="TRIAL".equals(columns[0]);duel="DUEL".equals(columns[0]);
@@ -91,6 +93,7 @@ final class GlyphFinder {
                     if(score<78)continue;
                     Hit found=new Hit(start%width,start/width,w,h,score);
                     if(best!=null && !best.same(found)){
+                        if(model.rank)result.rankAmbiguous=true;
                         if(model.hall)result.hallAmbiguous=true;
                         if(model.raid)result.ambiguous=true;
                         if(model.wealth)result.wealthAmbiguous=true;
@@ -105,6 +108,7 @@ final class GlyphFinder {
             else if(model.wealth)result.wealth=best;
             else if(best!=null){
                 if(model.challenge)result.challenge=best; if(model.trial)result.trial=best;
+                if(model.rank)result.rank=best;
                 if(model.duel)result.duel=best; // Still counts as a village landmark.
                 boolean unique=true;
                 for(Hit other:result.landmarks)if(other.same(best))unique=false;

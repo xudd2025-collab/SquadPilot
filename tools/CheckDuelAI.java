@@ -42,7 +42,10 @@ public final class CheckDuelAI {
             require(onset.decide(1160,trail(sign,295),1320).action==RETREAT,"dodge on first enemy-side flash");
             var rush=new DuelCombat(true);
             rush.decide(1000,frame(sign*410,true,false,false,false),1320);
-            require(rush.decide(1200,frame(sign*240,true,false,false,false),1320).action==SKILL,"intercept fast dash");
+            var aimed=rush.decide(1200,frame(sign*240,true,false,false,false),1320);
+            require(aimed.aimFrom!=null&&(aimed.aimTo.x-aimed.aimFrom.x)*sign>0
+                    &&aimed.aimTo.y>aimed.aimFrom.y,"aim toward current enemy");
+            require(aimed.action==SKILL,"intercept fast dash");
             var unarmed=new DuelCombat(true);
             unarmed.decide(1000,frame(sign*410,false,false,false,false),1320);
             require(unarmed.decide(1200,frame(sign*240,false,false,false,false),1320).action==RETREAT,"avoid unarmed dash");
@@ -66,7 +69,7 @@ public final class CheckDuelAI {
         require(pair(new DuelCombat(true),overlapSkill,overlapSkill).action==SKILL,"overlap uses ready skill");
         var safe=new DuelCombat(true);
         var farDown=change(frame(330,true,false,false,false),2,3,190,false,true,true);
-        require(pair(safe,farDown,farDown).action==WAIT,"already clear: no retreat during protection");
+        require(pair(safe,farDown,farDown).keepMoving(),"keep moving at range during protection");
         var idle=new DuelCombat(true);
         var seen=frame(120,false,false,false,false);
         var hidden=new DuelHud(seen.punch,seen.stick,null,seen.skills,null,seen.enemy,190,190,1,false);
@@ -78,6 +81,17 @@ public final class CheckDuelAI {
         for(int t=2000;t<4500;t+=200)
             require(idle.decide(t,hidden,1320).action==WAIT,"no repeated blind dodge "+t);
         require(idle.decide(4580,seen,1320).action==PUNCH,"strike as soon as blue returns");
+        var stuck=new DuelCombat(true);
+        int moves=0;
+        for(int t=1000;t<42100;t+=350){
+            var cmd=stuck.decide(t,hidden,1320);
+            if(cmd.action==WAIT)continue;
+            require(cmd.action==RETREAT&&cmd.follow==null,"reacquire without attacking");
+            stuck.completed(t+cmd.duration,cmd);
+            moves++;
+        }
+        require(moves>=3&&moves<=15,"recover missing blue without constant steering");
+        require(stuck.decide(42400,seen,1320).action==PUNCH,"resume after extended loss");
         var dash=new DuelCombat(true);
         dash.decide(1000,frame(440,false,false,false,false),1320);
         var sidestep=dash.decide(1200,frame(255,false,false,false,false),1320);
@@ -169,20 +183,35 @@ public final class CheckDuelAI {
         start=ai.decide(1430,down,1280);
         require(start.keepMoving()&&ai.trace().contains("guardStep=0"),"dropped push costs no retry");
         ai.completed(1506,start);
-        require(ai.decide(1700,guardFrame(601,497,906,377,false),1280).action==WAIT,"separated diagonally");
+        require(ai.decide(1700,guardFrame(601,497,906,377,false),1280).keepMoving(),"maintain separation diagonally");
         var closing=ai.decide(2113,guardFrame(705,501,954,389,false),1280);
         require(closing.action==RETREAT&&closing.keepMoving()&&closing.end.x<closing.at.x
                 &&closing.end.y>closing.at.y,"react before horizontal gap closes to 176");
         ai.completed(2189,closing);
         var pressed=ai.decide(2296,guardFrame(737,501,913,445,false),1280);
         require(pressed.keepMoving()&&pressed.at==closing.at&&pressed.end.y>pressed.at.y
-                &&ai.trace().contains("guardStep=2"),"correction follows relative distance");
+                &&ai.trace().contains("guardStep=1"),"correction follows relative distance");
         ai.completed(2372,pressed);
         require(ai.decide(2450,guardFrame(669,469,-1,0,false),1280)==pressed,"brief occlusion holds course");
-        require(ai.decide(2520,guardFrame(669,469,-1,0,false),1280).action==WAIT,"release on lost marker");
-        require(ai.decide(2800,down,1280).action==WAIT,"no third push");
+        require(ai.decide(2520,guardFrame(669,469,-1,0,false),1280).keepMoving(),"continue through marker loss");
+        require(ai.decide(2800,down,1280).keepMoving(),"keep running until protection ends");
 
         for(int sign:new int[]{-1,1}){
+            var full=new DuelCombat(true);
+            full.decide(1000,guardFrame(640,450,640-sign*105,450,false),1280);
+            Point base=null;
+            for(int elapsed=0;elapsed<1650;elapsed+=100){
+                int mx=640+sign*Math.min(255,elapsed);
+                int ex=elapsed>=900&&elapsed<1400?-1:640-sign*105;
+                var step=full.decide(1300+elapsed,guardFrame(mx,450,ex,450,elapsed==0),1280);
+                require(step.action==RETREAT&&step.keepMoving()&&step.follow==null,
+                        "continuous guard at "+elapsed);
+                if(base==null)base=step.at;
+                require(step.at==base,"same joystick origin "+elapsed);
+                if(elapsed==700)require(step.end.x==step.at.x,"switch lane after reaching wall");
+                full.completed(1300+elapsed+step.duration,step);
+            }
+            require(full.trace().contains("guardStep=1"),"one uninterrupted protection run");
             // Mirror the right-edge stall from 23:03:04.740.
             var wall=new DuelCombat(true);
             int x=640+sign*277;
@@ -205,8 +234,8 @@ public final class CheckDuelAI {
             require(across.keepMoving()&&(across.end.x-across.at.x)*sign<0
                     &&wall.trace().contains("guardStep=1"),"stay on course through crossing");
             wall.completed(2066,across);
-            require(wall.decide(2160,corner,1280).action==WAIT,"first run expires after 850 ms");
-            require(wall.decide(2330,corner,1280).keepMoving(),"one measured retry");
+            require(wall.decide(2160,corner,1280).keepMoving(),"hold past 850 ms");
+            require(wall.decide(2330,corner,1280).keepMoving(),"same continuous retreat");
             require(wall.decide(2460,null,1280).action==WAIT,"release on lost HUD");
         }
         var noise=new DuelCombat(true);
@@ -228,11 +257,11 @@ public final class CheckDuelAI {
         var redOnly=new DuelHud(initial.punch,initial.stick,null,initial.skills,null,new Point(621,473),
                 190,180,1,false,2,2,0,1,FACE,FACE,0,initial.cues);
         var sidestep=slow.decide(2148,redOnly,1320);
-        require(sidestep.action==RETREAT&&!sidestep.keepMoving()&&sidestep.duration==300
+        require(sidestep.action==RETREAT&&sidestep.keepMoving()
                 &&sidestep.end.x==sidestep.at.x&&sidestep.end.y<sidestep.at.y,"leave lane without waiting for scroll");
         slow.completed(2448,sidestep);
-        require(slow.decide(2513,redOnly,1320).action==WAIT,"no second support");
-        require(slow.decide(3209,redOnly,1320).action==WAIT,"only one blind sidestep");
+        require(slow.decide(2513,redOnly,1320).keepMoving(),"no second support");
+        require(slow.decide(3209,redOnly,1320).keepMoving(),"stay off lane until protection ends");
     }
     private static void resources(){
         for(boolean gap:new boolean[]{false,true}){
@@ -248,7 +277,7 @@ public final class CheckDuelAI {
             var cover=guardAI.decide(2150,hidden,1320);
             require(cover.action==RETREAT,"move immediately after summon");
             guardAI.completed(2450,cover);
-            require(guardAI.decide(2530,hidden,1320).action==WAIT,"no second support or blind move");
+            require(guardAI.decide(2530,hidden,1320).keepMoving(),"maintain steering after support");
         }
         var fallback=new DuelCombat(true);
         var noKeys=frame(100,true,false,false,false);
@@ -266,7 +295,7 @@ public final class CheckDuelAI {
         var exit=fallback.decide(1810,lost,1320);
         require(exit.action==RETREAT&&exit.at.x==exit.end.x,"missing support and red marker: leave lane");
         fallback.completed(1995,exit);
-        require(fallback.decide(2220,lost,1320).action==WAIT,"do not retreat twice blindly");
+        require(fallback.decide(2220,lost,1320).keepMoving(),"continue evasive steering");
         var retry=new DuelCombat(true);
         var initial=frame(100,true,true,false,false);
         retry.completed(1472,pair(retry,initial,initial));
@@ -978,13 +1007,98 @@ public final class CheckDuelAI {
         require(pair(ai,low,high).action==WAIT,"hold skill above reach");
         require(ai.decide(1550,low,1320).action==WAIT,"ignore false descent");
         require(ai.decide(1710,low,1320).action==SKILL,"cast on confirmed descent");
+        var fx=new DuelState();
+        var redAura=new DuelHud.Cues(null,null,true,false,0,.94f,-1,-1,0,DuelHud.Effect.NONE,null,true);
+        var aura=new DuelHud(low.punch,low.stick,low.substitute,new Point[0],null,null,
+                190,190,1,false,2,3,0,1,FACE,FACE,0,redAura);
+        require(!fx.observeCast(1000,aura,false,false),"red alone cannot prove own cast");
+        fx.cast(1000,low.skills[0]);
+        require(fx.observeCast(1300,aura,false,false),"own red startup after key darkens");
+        require(!fx.observeCast(1800,aura,false,false),"unconfirmed startup expires");
+        require(fx.observeCast(1850,aura,false,true),"confirmed skill effect");
+        require(!fx.observeCast(1900,aura,true,true)&&!fx.observeCast(1950,aura,false,true),
+                "interrupt clears ownership");
+        var caster=new DuelCombat(true);
+        var action=pair(caster,low,low);
+        require(action.action==SKILL,"skill effect setup");
+        caster.completed(1472,action);
+        require(caster.decide(1700,aura,1320).action!=SUBSTITUTE&&caster.trace().contains("ownVisual=true"),
+                "own aura does not trigger substitution");
+        var impactAura=new DuelHud(low.punch,low.stick,low.substitute,new Point[0],null,null,
+                179,190,1,false,2,3,0,1,FACE,FACE,0,redAura);
+        require(caster.decide(1890,impactAura,1320).action==SUBSTITUTE,"real hit during own effect");
+        var posture=new DuelState();
+        var flare=new DuelHud(low.punch,low.stick,null,low.skills,new Point(829,469),new Point(386,385),
+                185,169,1,false);
+        var previous=new Point(960,453);
+        require(posture.rejectJump(1400,flare,previous,1000,1100),"reject isolated red flash");
+        require(!posture.rejectJump(1700,flare,previous,1000,1100),"accept confirmed crossing");
+        var overlap=new DuelHud(low.punch,low.stick,null,low.skills,new Point(906,437),new Point(913,453),
+                185,164,1,false);
+        var cast=new DuelCombat.Command(SKILL,low.skills[0],null,72);
+        require(DuelCast.prepare(1500,posture,overlap,cast,low.stick,false)&&cast.aimTo==null,
+                "overlap does not aim downward");
+        posture.observeEnemy(1600,DuelPose.State.HIGH,false,false);
+        require(!DuelCast.prepare(1610,posture,low,cast,low.stick,false),"reject cast at airborne enemy");
+        var combo=new DuelCombat(true);
+        var start=frame(50,false,false,false,false);
+        var punch=pair(combo,start,start);
+        require(punch.action==PUNCH,"outgoing damage setup");
+        combo.completed(1500,punch);
+        var numbers=new DuelHud(start.punch,start.stick,start.substitute,start.skills,null,new Point(299,453),
+                190,190,1,false,2,3,0,1,FACE,FACE,0,new DuelHud.Cues(null,null,true,false));
+        require(combo.decide(1800,numbers,1320).action!=SUBSTITUTE,"damage text over hidden blue");
+        var damagedBar=new DuelHud(start.punch,start.stick,start.substitute,start.skills,null,start.enemy,
+                180,190,1,false,2,3,0,1,FACE,FACE,0,numbers.cues);
+        require(combo.decide(2050,damagedBar,1320).action==SUBSTITUTE,"actual hit interrupts combo");
         var recovery=new DuelCombat(true);
         var air=new DuelHud(low.punch,low.stick,null,low.skills,low.self,low.enemy,
                 170,190,1,false,2,3,0,1,FACE,FACE,0,new DuelHud.Cues(null,null,true,false,0,1));
         var ground=new DuelHud(low.punch,low.stick,null,low.skills,low.self,low.enemy,
                 170,190,1,false,2,3,0,1,FACE,FACE,0,low.cues);
+        var detection=new DuelLaunch();
+        var uncertain=new DuelHud(low.punch,low.stick,null,low.skills,low.self,low.enemy,
+                170,190,1,false,2,3,0,1,FACE,FACE,0,new DuelHud.Cues(null,null,true,false,0,.72f));
+        require(!detection.update(1000,uncertain,true,true,false),"single ambiguous impact");
+        require(detection.update(1200,uncertain,false,false,false),"confirmed lift");
+        var masked=new DuelHud(low.punch,low.stick,null,low.skills,null,low.enemy,170,190,1,false);
+        require(detection.update(1600,masked,false,false,false)&&detection.update(2000,masked,false,false,false),
+                "occlusion during flight");
+        require(!detection.update(2200,ground,false,false,false),"clear landing");
+        require(!detection.update(2400,air,false,false,false),"digits without health loss");
+        var standing=new DuelLaunch();
+        var upright=new DuelHud(low.punch,low.stick,null,low.skills,low.self,low.enemy,
+                190,190,1,false,2,3,0,1,FACE,FACE,0,new DuelHud.Cues(null,null,false,false,0,.71f));
+        standing.update(1000,upright,false,false,false);
+        require(!standing.update(1200,uncertain,true,true,false)&&!standing.pending()
+                &&!standing.update(1400,uncertain,true,true,false),"grounded hits with unchanged posture");
+        var moving=new DuelLaunch();
+        moving.update(1000,upright,false,false,false);
+        var pushed=new DuelHud(low.punch,low.stick,null,low.skills,new Point(320,450),low.enemy,
+                170,190,1,false,2,3,0,1,FACE,FACE,0,uncertain.cues);
+        require(!moving.update(1200,pushed,true,true,false)&&moving.update(1350,pushed,false,false,false),
+                "knockback when pre-hit stance already scored high");
+        var highText=new DuelHud.Cues(null,null,false,false,0,0,-1,-1,0,DuelHud.Effect.NONE,null,false,true);
+        var covered=new DuelHud(low.punch,low.stick,null,low.skills,null,null,
+                160,190,1,false,2,3,0,1,FACE,FACE,0,highText);
+        var blocked=new DuelLaunch();
+        require(!blocked.update(1000,covered,false,false,false),"digits without a hit");
+        require(!blocked.update(1100,covered,true,true,false),"single obscured hit");
+        require(!blocked.update(1200,covered,true,true,false)&&blocked.update(1300,covered,false,false,false),
+                "repeated hits under elevated damage numbers");
+        require(blocked.update(1400,ground,false,false,false),"one obscured landing frame");
+        require(!blocked.update(1650,ground,false,false,false),"landing after text clears");
+        var groundedHit=new DuelCombat(true);
+        groundedHit.decide(1000,upright,1320);
+        groundedHit.decide(1200,uncertain,1320);
+        require(!groundedHit.waitNote().contains("我方被击飞"),"hit stayed grounded");
+        var response=groundedHit.decide(1460,ground,1320);
+        require(response.action==SKILL||response.action==PUNCH||response.action==TURN,
+                "resume after ordinary hit: "+response.action);
         recovery.decide(1000,low,1320);
         require(recovery.decide(1250,air,1320).action==WAIT,"no steering while airborne");
+        require(recovery.waitNote().startsWith("受击"),"one hit is not a launch");
+        require(recovery.decide(1390,air,1320).action==WAIT&&recovery.waitNote().contains("我方被击飞"),"sustained lift");
         var walk=recovery.decide(1560,ground,1320);
         require(walk.action==RETREAT&&walk.keepMoving(),"walk on first grounded frame");
         for(int t=1560;t<2400;t+=180){
@@ -1037,6 +1151,20 @@ public final class CheckDuelAI {
         dodge.completed(2366,longer);
         require(dodge.decide(2420,windup,1320)!=longer,"end the dodge on time");
         for(int sign:new int[]{1,-1}){
+            var stalled=new DuelCombat(true);
+            var startWall=guardFrame(sign<0?384:896,441,sign<0?319:961,441,false);
+            stalled.decide(1000,startWall,1280);
+            stalled.decide(1200,startWall,1280);
+            int wallX=sign<0?384:896;
+            var atEdge=guardFrame(wallX,441,-1,-1,false);
+            stalled.decide(1310,atEdge,1280);
+            var push=stalled.decide(1600,atEdge,1280);
+            require(push.action==SEARCH&&(push.end.x-push.at.x)*sign>0,"outward search setup "+push.action);
+            stalled.completed(1676,push);
+            require(stalled.decide(2220,guardFrame(wallX-11*sign,441,-1,-1,false),1280).action==WAIT,"release at stalled edge");
+            var reverseSearch=stalled.decide(2540,atEdge,1280);
+            require(reverseSearch.action==SEARCH&&(reverseSearch.end.x-reverseSearch.at.x)*sign<0,
+                    "turn away from soft wall after jitter");
             var search=new DuelCombat(true);
             var visible=frame(sign*65,false,false,false,false);
             var hidden=change(visible,2,3,190,false,false,false);
@@ -1054,18 +1182,18 @@ public final class CheckDuelAI {
                     &&(other.end.x-other.at.x)*sign>0,"no timed reversal while blind");
             search.completed(2126,other);
             require(search.decide(2260,hidden,1320).action==WAIT,"release after short pass");
-            require(search.decide(2800,hidden,1320).action==WAIT,"pause survives idle frames");
-            var resumed=search.decide(3200,hidden,1320);
+            require(search.decide(2440,hidden,1320).action==WAIT,"pause survives idle frames");
+            var resumed=search.decide(2600,hidden,1320);
             require(resumed.action==SEARCH&&(resumed.end.x-resumed.at.x)*sign>0,"resume without reversing");
-            search.completed(3276,resumed);
+            search.completed(2676,resumed);
             var wall=searchingAt(sign>0?950:365);
             if(sign>0)search.decide(3310,searchingAt(695),1320);
             require(search.decide(3380,wall,1320).action==WAIT,"release at wall");
             require(search.decide(3590,searchingAt(sign>0?925:390),1320).action==WAIT,"ignore edge jitter");
-            search.decide(4200,wall,1320);
-            var inward=search.decide(4800,wall,1320);
+            search.decide(3650,wall,1320);
+            var inward=search.decide(4000,wall,1320);
             require(inward.action==SEARCH&&(inward.end.x-inward.at.x)*sign<0,"turn inward after pause");
-            search.completed(4876,inward);
+            search.completed(4076,inward);
             require(search.decide(6500,hidden,1320).action==WAIT,"slow frame still releases stick");
             require(search.decide(6680,visible,1320).action!=SEARCH,"stop scanning on red ring");
         }

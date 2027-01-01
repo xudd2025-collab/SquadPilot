@@ -347,6 +347,11 @@ public final class CheckDuelVision {
                     require(c.action==AIR_CHASE&&c.follow==null&&c.duration>0&&c.duration<=125,
                             label+" partial blue ring must only guide a short step");
                 }
+                if(i==158)require((h.pose==DuelPose.State.VISIBLE||h.pose==DuelPose.State.HIGH)
+                        &&c.action==AIR_CHASE&&c.follow!=null&&c.follow.action==PUNCH
+                        &&c.duration>=95&&c.duration<=165,label+" missed diagonal catch");
+                if(i==157||i==160)require(c.action!=PUNCH&&c.follow==null,
+                        label+" blind punch while markers hidden");
                 require(c.action!=RETREAT,label+" dodge during summon "+i);
                 if(i<=155&&c.action==AIR_CHASE&&c.end.x<c.at.x&&c.end.y>c.at.y)pursued=true;
                 if(c.action==PUNCH||c.follow!=null&&c.follow.action==PUNCH)punched=true;
