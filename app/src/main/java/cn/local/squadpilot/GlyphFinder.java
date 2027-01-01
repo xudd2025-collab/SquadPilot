@@ -16,6 +16,8 @@ final class GlyphFinder {
         @Override public String toString(){return x+","+y+" "+w+"x"+h+" ("+score+"%)";}
     }
     static final class Result {
+        Hit hall;
+        boolean hallAmbiguous;
         Hit raid;
         boolean ambiguous;
         Hit wealth;
@@ -27,10 +29,12 @@ final class GlyphFinder {
         boolean village(){return landmarks.size()>=2;}
     }
     private static final class Model {
+        final boolean hall;
         final boolean raid,wealth,duel,trial,challenge;
         final int width,height;
         final int[] samples;
         Model(String[] columns){
+            hall="HALL".equals(columns[0]);
             raid="RAID".equals(columns[0]);wealth="WEALTH".equals(columns[0]);
             challenge="CHALLENGE".equals(columns[0]);trial="TRIAL".equals(columns[0]);duel="DUEL".equals(columns[0]);
             width=Integer.parseInt(columns[1]);height=Integer.parseInt(columns[2]);
@@ -45,7 +49,8 @@ final class GlyphFinder {
             while((line=r.readLine())!=null)models.add(new Model(line.split(",")));
         }
     }
-    Result find(int[] pixels,int width,int height){
+    Result find(int[] pixels,int width,int height){return find(pixels,width,height,false);}
+    Result find(int[] pixels,int width,int height,boolean hall){
         byte[] map=new byte[pixels.length];
         int[] lights=new int[pixels.length];int count=0;
         for(int i=0;i<pixels.length;i++){
@@ -58,8 +63,9 @@ final class GlyphFinder {
         // Avoid a pathological scan of white loading screens.
         if(count>pixels.length*.5)return result;
         for(Model model:models){
+            if(model.hall&&!hall)continue;
             // Do not skip a task label just because two other landmarks matched.
-            if(result.village()&&!model.raid&&!model.wealth&&!model.duel&&!model.trial&&!model.challenge)continue;
+            if(result.village()&&!model.hall&&!model.raid&&!model.wealth&&!model.duel&&!model.trial&&!model.challenge)continue;
             int[] offset=new int[model.samples.length/2];
             Hit best=null;
             float relative=Math.min(height/1216f,width/1900f);
@@ -85,6 +91,7 @@ final class GlyphFinder {
                     if(score<78)continue;
                     Hit found=new Hit(start%width,start/width,w,h,score);
                     if(best!=null && !best.same(found)){
+                        if(model.hall)result.hallAmbiguous=true;
                         if(model.raid)result.ambiguous=true;
                         if(model.wealth)result.wealthAmbiguous=true;
                         if(model.challenge)result.challengeAmbiguous=true; if(model.trial)result.trialAmbiguous=true;
@@ -93,7 +100,8 @@ final class GlyphFinder {
                     if(best==null||score>best.score)best=found;
                 }
             }
-            if(model.raid)result.raid=best;
+            if(model.hall)result.hall=best;
+            else if(model.raid)result.raid=best;
             else if(model.wealth)result.wealth=best;
             else if(best!=null){
                 if(model.challenge)result.challenge=best; if(model.trial)result.trial=best;

@@ -11,8 +11,8 @@ android {
         applicationId 'cn.local.squadpilot'
         minSdk 26
         targetSdk 35
-        versionCode 30
-        versionName '0.0.3'
+        versionCode 50
+        versionName '0.0.5'
     }
     buildTypes {
         pilot {
@@ -32,4 +32,29 @@ android {
 dependencies {
     implementation 'androidx.core:core:1.9.0'
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
+}
+
+// Keep the original signed APK for older clients. Compression happens after signing.
+def releaseName = "SquadPilot-${android.defaultConfig.versionName}.apk"
+def signedPilot = layout.buildDirectory.file('outputs/apk/pilot/app-pilot.apk')
+def releaseApk = layout.buildDirectory.file("outputs/updates/$releaseName")
+def compressedApk = layout.buildDirectory.file("outputs/updates/${releaseName}.gz")
+tasks.register('packagePilotUpdate') {
+    group = 'build'
+    description = 'Prepare the signed APK and its gzip archive for the same GitHub release.'
+    dependsOn 'assemblePilot'
+    inputs.file(signedPilot)
+    outputs.files(releaseApk, compressedApk)
+    doLast {
+        def apk = releaseApk.get().asFile
+        def archive = compressedApk.get().asFile
+        apk.parentFile.mkdirs()
+        java.nio.file.Files.copy(signedPilot.get().asFile.toPath(), apk.toPath(),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        archive.withOutputStream { stream ->
+            new java.util.zip.GZIPOutputStream(stream, 65536).withCloseable { gzip ->
+                java.nio.file.Files.copy(apk.toPath(), gzip)
+            }
+        }
+    }
 }

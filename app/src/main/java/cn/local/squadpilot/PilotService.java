@@ -47,12 +47,16 @@ public final class PilotService extends AccessibilityService implements SharedPr
     private int skill,exitChecks;
     private TrialFlow trial;
     private RealmFlow realm;
+    private RecruitFlow.State recruit;
+    private boolean isRecruit(){return RECRUIT.equals(tasks.get(0));}
+    private HallFlow hall;
+    private boolean isHall(){return HALL.equals(tasks.get(0));}
     private WindowRecovery recovery;
     private boolean isRealm(){return REALM.equals(tasks.get(0));}
     private boolean isTrial(){return TRIAL.equals(tasks.get(0));}
     private boolean isDuel(){return DUEL.equals(tasks.get(0));}
     private boolean isWealth(){return WEALTH.equals(tasks.get(0));}
-    private boolean seeking(){return isRealm()?!realm.entered:isTrial()?trial.seeking():isDuel()?duel.seeking():isWealth()?wealth.seeking():flow.seeking();}
+    private boolean seeking(){return isRecruit()?false:isHall()?!hall.entered:isRealm()?!realm.entered:isTrial()?trial.seeking():isDuel()?duel.seeking():isWealth()?wealth.seeking():flow.seeking();}
     private String currentTask(){return taskName(tasks.get(0));}
     private int generation,swipes;
     private final Runnable sync=this::syncPanel;
@@ -68,7 +72,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
         main.removeCallbacks(sync);main.postDelayed(sync,90);
     }
     @Override public void onSharedPreferenceChanged(SharedPreferences p,String key){
-        if(SHOW.equals(key)||REALM.equals(key)||TRIAL.equals(key)||TASK.equals(key)||MARK.equals(key)||GOLD.equals(key)||WEALTH.equals(key)||WEALTH_GOLD.equals(key)||DUEL.equals(key)){
+        if(RECRUIT.equals(key)||HALL.equals(key)||SHOW.equals(key)||REALM.equals(key)||TRIAL.equals(key)||TASK.equals(key)||MARK.equals(key)||GOLD.equals(key)||WEALTH.equals(key)||WEALTH_GOLD.equals(key)||DUEL.equals(key)){
             if(running)cancel();
             syncPanel();if(panel!=null)panel.refresh();
         }
@@ -103,7 +107,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
         if(!running||id!=generation||panel==null)return false;
         if(sharing&&!ShareService.active()){finish("共享已结束，任务停止");return false;}
         if(!enabled(this,SHOW)||!gameActive()||enabled(this,TASK)!=(flow!=null)
-                ||enabled(this,REALM)!=(realm!=null)||enabled(this,TRIAL)!=(trial!=null)||enabled(this,WEALTH)!=(wealth!=null)||(flow!=null&&flow.gold!=enabled(this,GOLD))
+                ||enabled(this,RECRUIT)!=(recruit!=null)||enabled(this,HALL)!=(hall!=null)||enabled(this,REALM)!=(realm!=null)||enabled(this,TRIAL)!=(trial!=null)||enabled(this,WEALTH)!=(wealth!=null)||(flow!=null&&flow.gold!=enabled(this,GOLD))
                 ||(wealth!=null&&wealth.gold!=enabled(this,WEALTH_GOLD))||(duel!=null&&!enabled(this,DUEL))){
             cancel();syncPanel();return false;
         }
@@ -125,6 +129,8 @@ public final class PilotService extends AccessibilityService implements SharedPr
         running=true;swipes=0;sharing=ShareService.active();
         flow=enabled(this,TASK)?new RaidFlow(enabled(this,GOLD),SystemClock.elapsedRealtime()):null;
         realm=enabled(this,REALM)?new RealmFlow():null;
+        recruit=enabled(this,RECRUIT)?new RecruitFlow.State():null;
+        hall=enabled(this,HALL)?new HallFlow():null;
         trial=enabled(this,TRIAL)?new TrialFlow():null;
         wealth=enabled(this,WEALTH)?new WealthFlow(enabled(this,WEALTH_GOLD)):null;
         duel=practice?new DuelFlow(true,DuelPolicy.load(prefs(this).getString("duel_policy_v1",null))):null;
@@ -146,7 +152,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
         if(seeking)panel.mapPosition();
         if(seeking)panel.setStatus(prior==null?"查找"+currentTask():"正在确认入口…",true);
         if(isDuel()&&duel.checkVillage()&&!combatStrip)panel.setStatus("决斗场 · 核对主城设置",true);
-        boolean hide=(isRealm()||isTrial()||isWealth()||isDuel())?!combatStrip:seeking||(!flow.watchingBattle()&&!flow.inQueue());
+        boolean hide=(isRecruit()||isHall()||isRealm()||isTrial()||isWealth()||isDuel())?!combatStrip:seeking||(!flow.watchingBattle()&&!flow.inQueue());
         panel.hideForCapture(hide);
         main.postDelayed(()->{
             if(!valid(id))return;
@@ -200,15 +206,16 @@ public final class PilotService extends AccessibilityService implements SharedPr
             frame.recycle();finish("请使用横屏全屏游戏");return;
         }
         long started=SystemClock.uptimeMillis();
-        boolean needsMap=seeking(),doingWealth=isWealth(),doingDuel=isDuel(),doingTrial=isTrial(),doingRealm=isRealm(),checkStreet=doingRealm&&!realm.playing;
+        boolean doingRecruit=isRecruit(),doingHall=isHall(),needsMap=seeking(),doingWealth=isWealth(),doingDuel=isDuel(),doingTrial=isTrial(),doingRealm=isRealm(),checkStreet=doingRealm&&!realm.playing;
         boolean checkHome=doingDuel&&duel.checkVillage(),setup=doingDuel&&duel.setup(),playing=doingDuel&&duel.playing();
         boolean practice=doingDuel&&duel.practice();
         boolean fastDuel=playing&&started>=fullDuelUntil&&width>=1440&&width<height*2.45f;
         DuelHud.Tracker tracker=duelTracker;
         boolean allowPriority=!doingWealth&&tasks.contains(WEALTH)&&needsMap;
-        boolean canBackOut=!combatStrip&&!playing&&!practice&&(!doingRealm||!realm.playing)
+        boolean checkHall=doingHall||needsMap&&tasks.contains(HALL);
+        boolean canBackOut=!doingRecruit&&!doingHall&&!combatStrip&&!playing&&!practice&&!doingRealm
                 &&(!doingWealth||!wealth.observingBattle())
-                &&(doingRealm||doingWealth||doingDuel||doingTrial||flow.canBackOut());
+                &&(doingWealth||doingDuel||doingTrial||flow.canBackOut());
         boolean offerAllowed=doingWealth&&wealth.checkOffer(SystemClock.elapsedRealtime());
         worker.execute(()->{
             try{
@@ -222,6 +229,28 @@ public final class PilotService extends AccessibilityService implements SharedPr
                 Bitmap view=Bitmap.createScaledBitmap(frame,w,h,true);
                 view.getPixels(pixels,0,w,0,0,w,h);
                 if(view!=frame)view.recycle();
+                if(doingRecruit){
+                    var action=new RecruitFlow(pixels,w,h).inspect();
+                    frame.recycle();
+                    main.post(()->advanceRecruit(id,action,width,height,started));
+                    return;
+                }
+                // Handle collection dialogs before generic popup recovery.
+                if(checkHall){
+                    HallFlow.Detection detection=HallFlow.inspect(pixels,w,h);
+                    HallFlow.Screen screen=detection.screen();
+                    if(doingHall||screen.listing()){
+                        if(needsMap&&screen.page()==HallFlow.Page.UNKNOWN){
+                            GlyphFinder.Result village=HallFlow.village(finder,pixels,w,h);
+                            main.post(()->evaluate(id,prior,frame,village,scale,started));
+                        }else{
+                            int[] exit=detection.exit(pixels,w,h);
+                            frame.recycle();
+                            main.post(()->advanceHall(id,detection,exit,scale,width,height,started));
+                        }
+                        return;
+                    }
+                }
                 // Inspect the foreground before any task can act on controls behind it.
                 boolean raid=!doingRealm&&!doingTrial&&!doingWealth&&!doingDuel;
                 WindowRecovery.Hit overlay=WindowRecovery.detect(pixels,w,h,!setup&&!offerAllowed,raid,doingTrial,!doingRealm&&(needsMap||checkHome));
@@ -491,6 +520,63 @@ public final class PilotService extends AccessibilityService implements SharedPr
             main.removeCallbacks(holdTimeout);
             main.postDelayed(holdTimeout,move.duration()+950);
         }else stroke(id,tx,ty,tx,ty,move.duration(),()->nextRealmFrame(id));
+    }
+    private void advanceRecruit(int id,RecruitFlow.Action seen,int w,int h,long started){
+        if(!valid(id)||!isRecruit())return;
+        Runnable again=()->capture(id,null);
+        if(SystemClock.uptimeMillis()-started>900){
+            recruit.stable(RecruitFlow.Action.UNKNOWN);
+            again.run();
+            return;
+        }
+        var action=recruit.next(seen);
+        if(!recruit.stable(action)||action==RecruitFlow.Action.UNKNOWN){
+            panel.setStatus(recruit.status(),true);
+            main.postDelayed(again,300);
+            return;
+        }
+        if(action==RecruitFlow.Action.DONE){
+            finish("招募页已关闭，已返回主城");
+            return;
+        }
+        if(action==RecruitFlow.Action.SCROLL){
+            if(!recruit.allowScroll()){finish("没有找到普通招募");return;}
+            int x=w*135/1440;
+            if(!unchanged(x,h/2,w,h))return;
+            panel.hideForCapture(true);
+            stroke(id,x,h*81/100,x,h*32/100,420,()->main.postDelayed(again,850));
+            return;
+        }
+
+        int x=action.tapX(w),y=action.tapY(h);
+        if(panel.covers(x,y)){finish("请移开遮挡招募的悬浮窗");return;}
+        touch(id,x,y,w,h,started,()->{
+            recruit.sent(action);
+            if(action==RecruitFlow.Action.FREE){
+                main.removeCallbacks(timeout);
+                main.postDelayed(timeout,45000);
+            }
+            main.postDelayed(again,1050);
+        });
+    }
+    private void advanceHall(int id,HallFlow.Detection detection,int[] exit,float scale,int w,int h,long started){
+        if(!valid(id)||hall==null)return;
+        if(!isHall())java.util.Collections.swap(tasks,0,tasks.indexOf(HALL));
+        if(!hall.entered)extendTimeout();
+        if(SystemClock.uptimeMillis()-started>1200){capture(id,null);return;}
+        HallFlow.Step step=hall.next(detection.screen());
+        panel.setStatus(step.note(),true);
+        switch(step.action()){
+            case STOP -> finish(step.note());
+            case DONE -> afterTask(id,step.note(),exit,scale,w,h,started);
+            case WAIT -> main.postDelayed(()->capture(id,null),320);
+            default -> {
+                int x=Math.round(detection.tapX(step.x(),Math.round(w*scale))/scale);
+                int y=Math.round(detection.tapY(step.y(),Math.round(h*scale))/scale);
+                if(panel.covers(x,y)){finish("请移开遮挡集合所的悬浮窗");return;}
+                touch(id,x,y,w,h,started,()->main.postDelayed(()->capture(id,null),850));
+            }
+        }
     }
     private void advanceTrial(int id,TrialFlow.Match match,float scale,int width,int height,long started){
         if(!valid(id)||!isTrial())return;
@@ -831,17 +917,25 @@ public final class PilotService extends AccessibilityService implements SharedPr
     private void extendTimeout(){
         main.removeCallbacks(timeout);
         if(duel!=null&&duel.practice())return;
-        main.postDelayed(timeout,isRealm()?900000L:isTrial()?100000L:isDuel()?550000L:isWealth()?220000L:28*60*1000L);
+        main.postDelayed(timeout,isHall()?240000L:isRealm()?900000L:isTrial()?100000L:isDuel()?550000L:isWealth()?220000L:28*60*1000L);
     }
     private void evaluate(int id,Rect prior,Bitmap frame,GlyphFinder.Result result,float scale,long started){
         if(!valid(id)){frame.recycle();return;}
         recovery.clear();
         int width=frame.getWidth(),height=frame.getHeight();
-        GlyphFinder.Hit p=isRealm()?result.challenge:isTrial()?result.trial:isDuel()?result.duel:isWealth()?result.wealth:result.raid;
+        GlyphFinder.Hit p=isHall()?result.hall:isRealm()?result.challenge:isTrial()?result.trial:isDuel()?result.duel:isWealth()?result.wealth:result.raid;
         Log.i(TAG,"source="+(sharing?"share":"system")+" "+currentTask()+"="+p+" map="+result.landmarks);
-        if(isRealm()?result.challengeAmbiguous:isTrial()?result.trialAmbiguous:isDuel()?result.duelAmbiguous:isWealth()?result.wealthAmbiguous:result.ambiguous){frame.recycle();finish("发现多个同名位置，未点击");return;}
-        if(isRealm()&&p==null&&swipes<3&&result.village()){
-            boolean right=RealmFlow.shiftRight(result,Math.round(width*scale))||swipes==2;
+        if(isHall()?result.hallAmbiguous:isRealm()?result.challengeAmbiguous:isTrial()?result.trialAmbiguous:isDuel()?result.duelAmbiguous:isWealth()?result.wealthAmbiguous:result.ambiguous){frame.recycle();finish("发现多个同名位置，未点击");return;}
+        if(isRealm()&&p==null&&swipes<5){
+            boolean right=RealmFlow.shiftRight(result,Math.round(width*scale));
+            if(right||result.village()){
+                frame.recycle();
+                slide(id,width,height,right);
+                return;
+            }
+        }
+        if(isHall()&&p==null&&result.village()&&swipes<4){
+            boolean right=result.trial!=null||result.raid!=null;
             frame.recycle();
             slide(id,width,height,right);
             return;
@@ -876,7 +970,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
             if(SystemClock.uptimeMillis()-started>2200){finish("画面确认超时，未点击");return;}
             touch(id,box.centerX(),box.centerY(),width,height,started,()->{
                 long now=SystemClock.elapsedRealtime();
-                if(isRealm())realm.entered=true;else if(isTrial())trial.entered();else if(isDuel())duel.entered(now);else if(isWealth())wealth.entered(now);else flow.entered(now);
+                if(isHall())hall.entered=true;else if(isRealm())realm.entered=true;else if(isTrial())trial.entered();else if(isDuel())duel.entered(now);else if(isWealth())wealth.entered(now);else flow.entered(now);
                 extendTimeout();panel.setStatus("正在进入"+currentTask(),true);
                 main.postDelayed(()->capture(id,null),isWealth()?680:1150);
             });
@@ -892,9 +986,17 @@ public final class PilotService extends AccessibilityService implements SharedPr
         panel.hideForCapture(true);
         main.postDelayed(()->{
             if(!valid(id))return;
-            Path path=new Path();path.moveTo(width*(right?.34f:.69f),height*.705f);path.lineTo(width*(right?.73f:.265f),height*.705f);
+            Path path=new Path();
+            if(isRealm()||isHall()){
+                float start=right?.40f:.60f;
+                path.moveTo(width*start,height*.705f);
+                path.lineTo(width*(start+(right?RealmFlow.MAP_STEP:-RealmFlow.MAP_STEP)),height*.705f);
+            }else{
+                path.moveTo(width*(right?.34f:.69f),height*.705f);
+                path.lineTo(width*(right?.73f:.265f),height*.705f);
+            }
             GestureDescription swipe=new GestureDescription.Builder()
-                    .addStroke(new GestureDescription.StrokeDescription(path,0,490)).build();
+                    .addStroke(new GestureDescription.StrokeDescription(path,0,(isRealm()||isHall())?450:490)).build();
             boolean sent=dispatchGesture(swipe,new GestureResultCallback(){
                 @Override public void onCompleted(GestureDescription g){
                     if(!valid(id))return;
@@ -919,7 +1021,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
         if(duel!=null&&duel.policy().updates()>0)
             prefs(this).edit().putString("duel_policy_v1",duel.policy().save()).apply();
         savePractice();
-        flow=null;realm=null;trial=null;wealth=null;duel=null;duelTracker=null;tasks=null;
+        recruit=null;hall=null;flow=null;realm=null;trial=null;wealth=null;duel=null;duelTracker=null;tasks=null;
         clearSpending(this);
         if(panel!=null){panel.clearMark();panel.hideForCapture(false);panel.setStatus(note,false);}
         Log.i(TAG,note);

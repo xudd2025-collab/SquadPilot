@@ -7,16 +7,16 @@ import android.net.Uri;
 import android.provider.Settings;
 import android.widget.*;
 import androidx.core.content.FileProvider;
+import cn.local.squadpilot.UpdateTransfer.Asset;
 import org.json.*;
 import java.io.*;
-import java.net.*;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.concurrent.*;
 
 final class AppUpdates {
     private static final String REPO="xudd2025-collab/SquadPilot";
     private static final String API="https://api.github.com/repos/"+REPO+"/releases/latest";
-    private static final String[] ROUTES={"https://gh-proxy.com/",""};
     private final Activity app;
     private final TextView button;
     private final PackageInfo installed;
@@ -26,7 +26,7 @@ final class AppUpdates {
     private volatile boolean cancelled;
     private AlertDialog dialog;
     private File ready;
-    private record Release(String version,String url){}
+    private record Release(String version,Asset apk,Asset gzip){}
 
     @SuppressWarnings("deprecation")
     AppUpdates(Activity app,TextView button){
@@ -70,16 +70,11 @@ final class AppUpdates {
         busy=true;manual=byUser;
         button.setText("检查中…");
         worker.execute(()->{
-            for(String route:ROUTES){
-                if(cancelled)return;
-                try{
-                    var out=new ByteArrayOutputStream();
-                    fetch(route+API,out,512*1024,null);
-                    Release release=parse(new JSONObject(out.toString("UTF-8")));
-                    app.runOnUiThread(()->checked(release));
-                    return;
-                }catch(Exception ignored){}
-            }
+            try(var transfer=new UpdateTransfer(()->cancelled)){
+                Release release=transfer.latest(API,json->parse(new JSONObject(json)));
+                app.runOnUiThread(()->checked(release));
+                return;
+            }catch(IOException ignored){}
             app.runOnUiThread(()->checked(null));
         });
     }
@@ -90,9 +85,23 @@ final class AppUpdates {
         String version=tag.substring(1);
         String url="https://github.com/"+REPO+"/releases/download/"+tag+"/SquadPilot-"+version+".apk";
         JSONArray assets=json.getJSONArray("assets");
-        for(int i=0;i<assets.length();i++)
-            if(url.equals(assets.getJSONObject(i).getString("browser_download_url")))return new Release(version,url);
-        throw new IOException();
+        Asset apk=null,gzip=null;
+        for(int i=0;i<assets.length();i++){
+            JSONObject asset=assets.getJSONObject(i);
+            String link=asset.optString("browser_download_url");
+            if(!url.equals(link)&&!(url+".gz").equals(link))continue;
+            long size=asset.optLong("size",0);
+            if(size<4||size>UpdateTransfer.MAX_APK)continue;
+            String digest=asset.isNull("digest")?"":asset.optString("digest");
+            try{
+                Asset item=new Asset(link,(int)size,digest);
+                if(url.equals(link))apk=item;
+                else gzip=item;
+            }catch(IllegalArgumentException ignored){}
+        }
+        if(apk==null)throw new IOException();
+        if(gzip!=null&&(gzip.size()>=apk.size()||gzip.digest().isEmpty()||apk.digest().isEmpty()))gzip=null;
+        return new Release(version,apk,gzip);
     }
     private void checked(Release release){
         busy=false;
@@ -101,38 +110,22 @@ final class AppUpdates {
         if(!active)return;
         if(release==null){if(manual)toast("检查更新失败，请检查网络后重试");return;}
         if(!UpdateVersion.newer(release.version,current)){if(manual)toast("已是最新版本 "+current);return;}
+        String size=String.format(Locale.CHINA,"完整安装包 %.1f MB",release.apk.size()/1048576.0);
+        if(release.gzip!=null)size+=String.format(Locale.CHINA,"，压缩包 %.1f MB",release.gzip.size()/1048576.0);
         show(new AlertDialog.Builder(app).setTitle("发现新版本 "+release.version)
-            .setMessage("当前版本 "+current+"\n将通过加速线路下载，校验通过后由系统确认安装。")
+            .setMessage("当前版本 "+current+"\n"+size+"。将优先尝试增量更新，校验通过后由系统确认安装。")
             .setNegativeButton("取消",null)
             .setPositiveButton("现在更新",(d,w)->download(release)).create());
     }
-    private void fetch(String url,OutputStream out,int limit,AlertDialog progress)throws IOException{
-        HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
-        try{
-            c.setConnectTimeout(5500);c.setReadTimeout(limit>1000000?15000:6000);
-            c.setUseCaches(false);
-            c.setRequestProperty("User-Agent","SquadPilot-Updater");
-            if(c.getResponseCode()!=200||!"https".equals(c.getURL().getProtocol()))throw new IOException();
-            try(InputStream in=c.getInputStream()){
-                byte[] buffer=new byte[32768];
-                int received=0,total=c.getContentLength();
-                long last=0;
-                for(int n;(n=in.read(buffer))!=-1;){
-                    if(cancelled||(limit-=n)<0)throw new IOException();
-                    out.write(buffer,0,n);
-                    received+=n;
-                    long now=android.os.SystemClock.elapsedRealtime();
-                    if(progress!=null&&now-last>=400){
-                        last=now;
-                        String line=url.startsWith(ROUTES[0])?"加速下载":"直连下载";
-                        String size=String.format(java.util.Locale.CHINA,"%.1f",received/1048576.0);
-                        if(total>0)size+=String.format(java.util.Locale.CHINA," / %.1f",total/1048576.0);
-                        String text=line+"  "+size+" MB";
-                        app.runOnUiThread(()->{if(progress.isShowing())progress.setMessage(text);});
-                    }
-                }
-            }
-        }finally{c.disconnect();}
+    private void progress(AlertDialog dialog,Release release,int bytes,int size,int rate){
+        boolean packed=release.gzip!=null&&size==release.gzip.size();
+        String mode=packed?"压缩下载":size<release.apk.size()?"增量下载":"完整下载";
+        String speed=rate>=1048576?String.format(Locale.CHINA,"%.1f MB/s",rate/1048576.0):rate/1024+" KB/s";
+        String message=bytes==size?(packed?"正在校验并解压安装包…":"正在校验安装包…"):
+            bytes==0?"正在准备"+mode+"…":
+            String.format(Locale.CHINA,"%s %d%%  ·  %s\n%.1f / %.1f MB",mode,
+                bytes*100L/size,speed,bytes/1048576.0,size/1048576.0);
+        app.runOnUiThread(()->{if(dialog.isShowing())dialog.setMessage(message);});
     }
     @SuppressWarnings("deprecation")
     private boolean valid(File apk,String version){
@@ -144,7 +137,7 @@ final class AppUpdates {
     private void download(Release release){
         busy=true;cancelled=false;
         AlertDialog progress=new AlertDialog.Builder(app).setTitle("正在下载 "+release.version)
-            .setMessage("下载完成后将校验安装包，请稍候。")
+            .setMessage("正在测试下载速度，选择线路…")
             .setNegativeButton("取消",(d,w)->cancelled=true).create();
         progress.setOnCancelListener(d->cancelled=true);
         show(progress);
@@ -154,21 +147,20 @@ final class AppUpdates {
             if(stale!=null)for(File file:stale)
                 if(file.getName().startsWith("release-")&&file.lastModified()<System.currentTimeMillis()-86400000L)
                     file.delete();
-            for(String route:ROUTES){
-                if(cancelled)break;
-                File apk=null;
-                try{
-                    if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException();
-                    apk=File.createTempFile("release-", ".apk",dir);
-                    try(var out=new FileOutputStream(apk)){fetch(route+release.url,out,200*1024*1024,progress);}
-                    if(!cancelled&&valid(apk,release.version)){
-                        File verified=apk;
-                        app.runOnUiThread(()->finished(progress,verified));
-                        return;
-                    }
-                }catch(Exception ignored){}
-                if(apk!=null)apk.delete();
-            }
+            File apk=null;
+            try(var transfer=new UpdateTransfer(()->cancelled)){
+                if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException();
+                apk=File.createTempFile("release-", ".apk",dir);
+                File base=new File(app.getApplicationInfo().sourceDir);
+                if(transfer.download(release.apk,release.gzip,base,apk,
+                        (bytes,total,rate)->progress(progress,release,bytes,total,rate),
+                        file->valid(file,release.version))){
+                    File verified=apk;
+                    app.runOnUiThread(()->finished(progress,verified));
+                    return;
+                }
+            }catch(IOException|RuntimeException ignored){}
+            if(apk!=null)apk.delete();
             app.runOnUiThread(()->finished(progress,null));
         });
     }
