@@ -177,7 +177,20 @@ final class RealmFlow {
     private Frame previous=NONE;
     private long lastTap=-10000,lostAt;
     private boolean retry;
+    private long unknownSince=-1;
+    private boolean inTeam;
+    boolean loadingTeam(){return inTeam&&unknownSince>=0;}
+    long waitingSeconds(long now){return unknownSince<0?0:(now-unknownSince)/1000;}
+    boolean waitExpired(long now){return waitingSeconds(now)>=(inTeam?300:15);}
     boolean act(Frame f,long now){
+        // Loading screens have no room labels or battle controls. Remember
+        // the room even when a teammate starts the fight on another device.
+        if(f.state!=State.UNKNOWN)inTeam=switch(f.state){
+            case SYSTEM_MATCH,REMATCH,FULL,WAIT,READY,START -> true;
+            default -> false;
+        };
+        if(f.state!=State.UNKNOWN||playing||settling)unknownSince=-1;
+        else if(unknownSince<0)unknownSince=now;
         Frame old=previous;
         previous=f;
         if(f.state!=State.UNKNOWN)entered=true;
@@ -249,8 +262,14 @@ final class RealmFlow {
     }
     // At the left scroll limit the player sprite covers the challenge label.
     // Shift the scenery, never tap the estimated position behind the sprite.
+    static final float MAP_STEP=.133f;
     static boolean shiftRight(GlyphFinder.Result r,int width){
-        return r.village()&&r.challenge==null&&r.raid!=null&&r.raid.x<width*.71f;
+        if(r.challenge!=null||r.challengeAmbiguous||r.raid==null||r.ambiguous||r.raid.x>=width*.71f)return false;
+        // At the edge only Trial and Raid may remain legible. This pair
+        // permits a small pan, never a tap or a relaxed village check.
+        return r.village()||r.trial!=null&&!r.trialAmbiguous
+                &&r.raid.x-r.trial.x>width*.04f&&r.raid.x-r.trial.x<width*.14f
+                &&r.raid.y>r.trial.y&&r.raid.y-r.trial.y<width*.09f;
     }
     static Frame inspect(int[] p,int w,int h,boolean street){
         for(float k:new float[]{0,h/1216f,w/2640f}){

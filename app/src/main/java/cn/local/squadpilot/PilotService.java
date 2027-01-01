@@ -233,11 +233,10 @@ public final class PilotService extends AccessibilityService implements SharedPr
 
                 if(doingRealm){
                     RealmFlow.Frame f=RealmFlow.inspect(pixels,w,h,checkStreet);
-                    if(f.state()==RealmFlow.State.UNKNOWN&&!needsMap&&canBackOut&&
-                            returnPage(id,pixels,w,h,scale,width,height,started)){frame.recycle();return;}
+                    // The challenge street shows its exit before its sign loads.
+                    // A visible X alone never authorizes leaving a realm page.
                     if(f.state()==RealmFlow.State.UNKNOWN&&needsMap){
                         GlyphFinder.Result village=RealmFlow.village(finder,pixels,w,h);
-                        if(!village.village()&&returnPage(id,pixels,w,h,scale,width,height,started)){frame.recycle();return;}
                         main.post(()->evaluate(id,prior,frame,village,scale,started));
                     }else if(f.state()==RealmFlow.State.WAIT&&checkStreet){
                         main.post(()->{
@@ -343,6 +342,7 @@ public final class PilotService extends AccessibilityService implements SharedPr
             main.postDelayed(()->capture(id,null),360);
             return;
         }
+        if(isRealm()){finish("秘境 · 请手动处理"+hit.label()+"后重试");return;}
         if(recovery.blocked()){finish("窗口反复出现，请手动关闭后再试");return;}
         Log.i(TAG,"recover "+currentTask()+" "+hit);
         touch(id,Math.round(hit.x()/scale),Math.round(hit.y()/scale),w,h,started,()->{
@@ -389,7 +389,12 @@ public final class PilotService extends AccessibilityService implements SharedPr
             releasePointer(id,()->advanceRealm(id,f,scale,w,h,started));
             return;
         }
+        boolean wasLoading=realm.loadingTeam();
         boolean first=!realm.entered,act=realm.act(f,now);
+        if(!wasLoading&&realm.loadingTeam())extendTimeout();
+        if(realm.waitExpired(now)){
+            finish(realm.loadingTeam()?"秘境 · 等待加载已满 5 分钟，请检查队伍和网络":"秘境 · 未识别当前页面，请核对后重试");return;
+        }
         RealmFlow.Frame target=realm.retryTarget(f);
         if(f.state()==RealmFlow.State.FAILED)combatStrip=false;
         if(!realm.playing&&f.state()!=RealmFlow.State.UNKNOWN)panel.roomPosition();
@@ -443,7 +448,9 @@ public final class PilotService extends AccessibilityService implements SharedPr
             case SYSTEM_MATCH,REMATCH -> "秘境 · 系统匹配";
             case READY -> "秘境 · 准备";
             case START -> target!=f?"秘境 · 重新出战":"队友均已准备，核对出战";
-            default -> realm.playing?"等待战斗画面":"等待组队或加载";
+            case UNKNOWN -> realm.loadingTeam()?"等待队友加载 · "+realm.waitingSeconds(now)+" 秒":
+                    realm.playing?"等待战斗画面":"秘境 · 等待页面显示";
+            default -> "等待组队或加载";
         },true);
         if(!act||SystemClock.uptimeMillis()-started>1300){
             main.postDelayed(()->capture(id,null),300);return;

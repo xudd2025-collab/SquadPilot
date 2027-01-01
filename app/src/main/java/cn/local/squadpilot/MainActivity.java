@@ -103,10 +103,11 @@ public final class MainActivity extends Activity {
         add(content,settingsBox,M,W,10);
         action=label(this,"",16,WHITE,true);action.setGravity(Gravity.CENTER);
         button(action,RED,15);action.setOnClickListener(v->{
-            if(!hasSelectedTask(this))return;
-            if(!PilotService.connected){settings();return;}
-            if(Build.VERSION.SDK_INT<30&&!ShareService.active()){toggleShare();return;}
-            if(!enabled(this,SHOW))floating.setChecked(true);
+            if(hasSelectedTask(this)){
+                if(!PilotService.connected){settings();return;}
+                if(Build.VERSION.SDK_INT<30&&!ShareService.active()){toggleShare();return;}
+            }
+            if(PilotService.connected&&!enabled(this,SHOW))floating.setChecked(true);
             Intent game=getPackageManager().getLaunchIntentForPackage(GAME);
             if(game==null){Toast.makeText(this,"未找到火影忍者手游",Toast.LENGTH_LONG).show();return;}
             game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
@@ -198,13 +199,11 @@ public final class MainActivity extends Activity {
         String spending=spendingNote(this);
         if(details!=null)details.refresh();
         headline.setText(!selected?"选择任务":keys.size()>1?"已选 "+keys.size()+" 项":taskName(keys.get(0)));
-        mode.setText(!selected?"在下方勾选要执行的任务":summary(keys));
-        action.setEnabled(selected);
-        action.setAlpha(selected?1f:.46f);
-        action.setText(!selected?"请先勾选任务":!live?"开启无障碍服务":Build.VERSION.SDK_INT<30&&!ShareService.active()?
+        mode.setText(!selected?"可直接进入游戏，稍后再选任务":summary(keys));
+        action.setText(!selected?(live&&!show?"打开悬浮窗并进入游戏":"进入游戏"):!live?"开启无障碍服务":Build.VERSION.SDK_INT<30&&!ShareService.active()?
                 "开启屏幕共享":show?"进入游戏":"打开悬浮窗并进入游戏");
         hint.setTextColor(spending.isEmpty()?SUB:0xffaf3a1b);
-        String prompt=!selected?"至少勾选一项任务才能开始":
+        String prompt=!selected?(live?"进入游戏后，可在悬浮窗中勾选任务":"可直接进入游戏。使用悬浮窗前请开启无障碍服务"):
                 !live?"在系统无障碍设置中启用「火影任务助手」":
                 Build.VERSION.SDK_INT<30&&!ShareService.active()?"请授权共享整个屏幕，再进入游戏":
                 keys.contains(REALM)?"秘境挑战单独组队，和生存挑战、决斗场分开运行。会消耗挑战券":
